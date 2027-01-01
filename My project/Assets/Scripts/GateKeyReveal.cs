@@ -21,6 +21,7 @@ public class GateKeyReveal : MonoBehaviour
     public bool trackGone;
 
     private bool revealed;
+    private GameObject glowObject;
     private System.Reflection.PropertyInfo solvedProp;
 
     void Start()
@@ -31,6 +32,8 @@ public class GateKeyReveal : MonoBehaviour
 
     void Update()
     {
+        // the glow only helps to FIND the key: 15 cm above it in his hand it burned the whole hand out to white
+        if (glowObject != null && (key == null || key.transform.parent != transform)) { Destroy(glowObject); glowObject = null; }
         if (revealed || key == null) return;          // key == null: already collected / used
         if (key.transform.parent != transform) { if (!key.activeSelf) key.SetActive(true); revealed = true; return; } // in the hand / dropped
         if (!Condition()) return;
@@ -67,6 +70,7 @@ public class GateKeyReveal : MonoBehaviour
         GameObject g = new GameObject("GateKeyGlow");
         g.transform.SetParent(key.transform, false);
         g.transform.localPosition = Vector3.up * 0.15f;
+        glowObject = g;
         Light l = g.AddComponent<Light>();
         l.type = LightType.Point; l.color = new Color(1f, 0.75f, 0.3f); l.range = 1.4f; l.intensity = 1.6f; l.shadows = LightShadows.None;
 

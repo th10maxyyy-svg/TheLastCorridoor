@@ -77,6 +77,44 @@ public class HeadlampController : MonoBehaviour
         return 16f;
     }
 
+    private readonly Collider[] touch = new Collider[12];
+    /// <summary>A door that swings open right into his face: the lamp is then INSIDE its collider, where no ray finds it - the beam stayed at full
+    /// strength and the whole picture was white for three seconds.</summary>
+    private bool Touching(Transform t)
+    {
+        int n = Physics.OverlapSphereNonAlloc(t.position + t.forward * 0.1f, 0.16f, touch, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
+            if (IsDoor(touch[i])) return true;
+        // the lamp sits in front of the eyes: it can already be behind the door that he has in his face
+        Vector3 eye = t.parent != null ? t.parent.position : t.position, to = t.position - eye;
+        return to.sqrMagnitude > 0.0004f && Physics.Raycast(eye, to.normalized, out RaycastHit h, to.magnitude, ~0, QueryTriggerInteraction.Ignore) && IsDoor(h.collider);
+    }
+    /// <summary>Only doors swing into his face. (For everything he bends over himself - the X-ray machine, a body - the lamp must stay on: it was pitch dark there.)</summary>
+    public static bool IsDoor(Collider c) => c != null && (c.GetComponentInParent<DoorController>() != null || c.GetComponentInParent<SlidingDoorController>() != null);
+
+    [Tooltip("Weakest light on things he bends over (he looks down at them).")]
+    [SerializeField] private float bendBrightness = 0.7f;
+    /// <summary>A black machine swallows the light: set every frame by the thing he works on (2 - 3).</summary>
+    public static float WorkLight;
+    /// <summary>Where his hand is while it reaches out (set by HeldItemView, otherwise far away).</summary>
+    public static Vector3 Hand = Vector3.one * 999f;
+    /// <summary>Light falls off with the square of the distance: a hand 20 cm in front of a lamp was pure white. Gives the part of the light it may still get.</summary>
+    public static float Spare(Vector3 light, float full) => Mathf.Clamp((Hand - light).sqrMagnitude / (full * full), 0.03f, 1f);
+    private Vector3 mount; private bool mounted; private float pulled = 1f;
+    /// <summary>The lamp sits on his forehead, 40 cm above the eyes of the camera. When he bends over a machine that point is INSIDE the machine and
+    /// everything in front of him was pitch black: then the lamp is pulled in towards the eyes until it is free again.</summary>
+    private void Mount(Transform t)
+    {
+        if (t.parent == null) return;
+        if (!mounted) { mounted = true; mount = t.localPosition; }
+        Vector3 eye = t.parent.position, way = t.parent.TransformPoint(mount) - eye;
+        float len = way.magnitude, k = 1f;
+        if (len > 0.05f && Physics.SphereCast(eye, 0.05f, way / len, out RaycastHit h, len + 0.1f, ~0, QueryTriggerInteraction.Ignore) && !h.transform.IsChildOf(transform.root))
+            k = Mathf.Clamp01((h.distance - 0.1f) / len);
+        pulled = k < pulled ? k : Mathf.MoveTowards(pulled, k, Time.deltaTime * 1.5f);
+        t.localPosition = Vector3.Lerp(new Vector3(0f, 0.04f, 0.05f), mount, pulled);
+    }
+
     /// <summary>
     /// The eye gets used to the light: looking down a long corridor the beam seems stronger, right in front of a wall weaker.
     /// (With one fixed strength the end of a corridor was black and a wall at arm's length was pure white.)
@@ -85,6 +123,7 @@ public class HeadlampController : MonoBehaviour
     {
         if (headlampLight == null || !headlampLight.enabled) return;
         Transform t = headlampLight.transform;
+        Mount(t);
         float d = Reach(t, t.forward), near = d;
         for (int i = 0; i < 4; i++)                                         // a table edge or a wall at the side of the beam blinds too
         {
@@ -99,10 +138,14 @@ public class HeadlampController : MonoBehaviour
             float m = to.magnitude;
             if (m < 7f) d = Mathf.Min(d, Mathf.Lerp(Mathf.Max(1f, m) * 1.35f, d, Mathf.InverseLerp(14f, 30f, Vector3.Angle(t.forward, to))));
         }
+        if (Touching(t)) d = Mathf.Min(d, 0.35f);
         float want = Mathf.Clamp(beam * Mathf.Pow(d, 1.7f), nearBrightness, farBrightness);
-        brightness = brightness <= 0f ? want : Mathf.Lerp(brightness, want, 1f - Mathf.Exp(-4f * Time.deltaTime));
-        headlampLight.intensity = brightness * Nervous();
+        want = Mathf.Max(want, Mathf.Max(bendBrightness, WorkLight) * Mathf.InverseLerp(18f, 42f, Mathf.DeltaAngle(0f, t.eulerAngles.x)));
+        // dazzled for a blink only, used to the dark slowly
+        brightness = brightness <= 0f ? want : Mathf.Lerp(brightness, want, 1f - Mathf.Exp(-(want < brightness ? 16f : 4f) * Time.deltaTime));
+        headlampLight.intensity = brightness * Nervous() * Spare(t.position, 0.5f);
         headlampLight.range = 24f;
+        WorkLight = 0f;
     }
 
     // ------------------------------------------------------------------ the lamp feels him before the player sees him

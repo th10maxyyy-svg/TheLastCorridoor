@@ -71,7 +71,8 @@ public class IronOven : MonoBehaviour
         knobAt = Mathf.SmoothDamp(knobAt, knobTo, ref knobV, 0.09f);
         knob.localRotation = knob0 * Quaternion.Euler(0f, 0f, knobAt);
         // an old needle: it is slow, it shivers, it swings a little too far
-        float pull = (Wanted - Shown) * 14f - velocity * 5.2f; velocity += pull * dt; Shown += velocity * dt;
+        // (in small steps: with one big step - below 4 pictures a second - the spring blew up, the needle became NaN and the puzzle could never be solved)
+        for (float left = dt; left > 0f; left -= 0.04f) { float h1 = Mathf.Min(left, 0.04f); velocity += ((Wanted - Shown) * 14f - velocity * 5.2f) * h1; Shown += velocity * h1; }
         float h = Mathf.Clamp01(Shown / 500f), shiver = (Mathf.PerlinNoise(Time.time * 7f, seed) - 0.5f) * (1.5f + 5f * h) * h + Trembling * Mathf.Sin(Time.time * 60f) * 4f;
         needle.localRotation = needle0 * Quaternion.Euler(0f, 0f, Mathf.LerpUnclamped(needleFrom, needleTo, Shown / 500f) + shiver);
 

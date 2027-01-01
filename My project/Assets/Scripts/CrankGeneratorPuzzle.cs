@@ -55,6 +55,7 @@ public class CrankGeneratorPuzzle : MonoBehaviour, IInteractable
 
     public string GetInteractPrompt()
     {
+        HeadlampController.WorkLight = 2.5f;   // he looks at it (asked every frame): the black machine was not to be seen
         if (isPowered) return "The machine has power";
         if (enemyAlerted) return $"Press E again and again!   {currentCharge} / {clicksRequired}";
         return "Press E to turn the crank";

@@ -124,18 +124,35 @@ public class DeadBodyPuzzle : MonoBehaviour, IInteractable
         side -= lenAxis * Vector3.Dot(side, lenAxis);
         if (side.sqrMagnitude < 0.0004f) side = Vector3.Cross(lenAxis, up);
         side.Normalize();
+
+        // ---- where the player stands: right at the table edge, facing the body. Close to a wall there is less room: a little nearer, a little
+        // further along the stretcher, or on its other side (he stayed at the end of it, 1.5 m away, and the blade cut without his hand)
+        float halfW = Mathf.Abs(side.x) * bb.extents.x + Mathf.Abs(side.z) * bb.extents.z;
+        if (bodyCol is BoxCollider box)      // (a stretcher that stands askew: its world box is twice as wide as the stretcher)
+        {
+            Vector3 half = Vector3.Scale(box.size, transform.lossyScale) * 0.5f;
+            halfW = Mathf.Abs(Vector3.Dot(side, transform.right) * half.x) + Mathf.Abs(Vector3.Dot(side, transform.up) * half.y) + Mathf.Abs(Vector3.Dot(side, transform.forward) * half.z);
+        }
+        Vector3 mid = new Vector3(bb.center.x, pt.position.y, bb.center.z), stand = pt.position;
+        float toHim = Mathf.Sign(Vector3.Dot(pt.position - bb.center, lenAxis)); bool found = false;
+        for (int turn = 0; turn < 2 && !found; turn++)
+        {
+            Vector3 way = turn == 0 ? side : -side;
+            foreach (float along in new[] { 0f, 0.2f, 0.4f, -0.2f })
+                for (float gap = 0.3f; gap > -0.15f && !found; gap -= 0.1f)
+                {
+                    Vector3 p = mid + way * (halfW + gap) + lenAxis * (toHim * along);
+                    if (SpotFree(p, cc, bodyCol, pt)) { stand = p; side = way; found = true; }
+                }
+        }
         Vector3 facing = -side;
         Vector3 rightOfPlayer = Vector3.Cross(up, facing).normalized;
-        Vector3 a = Surface(bodyCol, bb.center - lenAxis * 0.15f + side * 0.03f, bb);
-        Vector3 b = Surface(bodyCol, bb.center + lenAxis * 0.15f + side * 0.03f, bb);
+        Vector3 a = Surface(bodyCol, bb.center - lenAxis * 0.15f + side * cutNear, bb);
+        Vector3 b = Surface(bodyCol, bb.center + lenAxis * 0.15f + side * cutNear, bb);
         if (Vector3.Dot(b - a, rightOfPlayer) < 0f) { Vector3 t = a; a = b; b = t; }   // cut left -> right, like a right-handed person
         Vector3 cutCenter = (a + b) * 0.5f;
         Vector3 cutDir = Vector3.ProjectOnPlane(b - a, up).normalized;
 
-        // ---- where the player stands: right at the table edge, facing the body
-        float halfW = Mathf.Abs(side.x) * bb.extents.x + Mathf.Abs(side.z) * bb.extents.z;
-        Vector3 stand = new Vector3(cutCenter.x, pt.position.y, cutCenter.z) + side * (halfW + 0.3f);
-        if (!SpotFree(stand, cc, bodyCol, pt)) stand = pt.position;
         Quaternion yaw1 = Quaternion.LookRotation(facing, up);
 
         // ---- take control
@@ -159,12 +176,11 @@ public class DeadBodyPuzzle : MonoBehaviour, IInteractable
             ik.weight = 0f;
             // the scalpel itself is placed exactly on the cut every frame (always in view), the arm reaches for it
             drivenItem = grip.Held.transform;
-            drivenParent = drivenItem.parent; drivenLocalPos = drivenItem.localPosition; drivenLocalRot = drivenItem.localRotation;
+            drivenParent = drivenItem.parent; drivenLocalPos = drivenItem.localPosition; drivenLocalRot = drivenItem.localRotation; drivenLocalScale = drivenItem.localScale;
             tipLocalItem = drivenItem.InverseTransformPoint(tipP);
             dirLocalItem = drivenItem.InverseTransformDirection(tipD);
             foreach (Renderer r in drivenItem.GetComponentsInChildren<Renderer>(true)) if (!r.enabled) { r.enabled = true; reEnabled.Add(r); }
             grip.KeepWhileDetached = true;
-            drivenItem.SetParent(null, true);
         }
         else
         {
@@ -182,19 +198,31 @@ public class DeadBodyPuzzle : MonoBehaviour, IInteractable
         AudioClip gushClip = Resources.Load<AudioClip>("HorrorAudio/TLC_Blood_Gush");
         bool cancelled = false;
 
+        // his lamp on the belly: the black sheet swallowed the beam, nothing of the cut was to be seen
+        Light cutLight = new GameObject("CutLight").AddComponent<Light>();
+        cutLight.type = LightType.Spot; cutLight.spotAngle = 62f; cutLight.innerSpotAngle = 12f; cutLight.range = 2.6f;
+        cutLight.color = new Color(1f, 0.93f, 0.82f); cutLight.shadows = LightShadows.None; cutLight.intensity = 0f;
+
         // 1) step up to the body and look down at the belly (0.8 s)
         if (cc != null) cc.enabled = false;
+        float stepTime = Mathf.Clamp(Vector3.Distance(pt.position, stand) / 1.5f, 0.8f, 1.3f);
         Vector3 p0 = pt.position; Quaternion y0 = pt.rotation; Quaternion camW0 = ct.rotation;
         for (float t = 0f; t < 1f;)
         {
-            t += Time.deltaTime / 0.8f;
+            t += Time.deltaTime / stepTime;
             float e = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t));
             pt.position = Vector3.Lerp(p0, stand, e);
             pt.rotation = Quaternion.Slerp(y0, yaw1, e);
             ct.rotation = Quaternion.Slerp(camW0, Quaternion.LookRotation(cutCenter - ct.position), e);
+            cutLight.transform.position = cutCenter + up * lightAt.x + side * lightAt.y + cutDir * lightAt.z;
+            cutLight.transform.rotation = Quaternion.LookRotation(cutCenter - cutLight.transform.position);
+            cutLight.intensity = cutLightPower * e;
             yield return null;
         }
 
+        // only now the scalpel leaves the hand bone. (Let go before the step, it stayed behind in the air: his arm was then measured 1.6 m long,
+        // he did not lean over at all and the blade cut alone, 60 cm in front of his hand.)
+        if (drivenItem != null) drivenItem.SetParent(null, true);
         // how far he has to lean over so the hand reaches the belly
         Vector3 hover = a + up * 0.07f;
         Vector3 lean = Vector3.zero;
@@ -208,10 +236,10 @@ public class DeadBodyPuzzle : MonoBehaviour, IInteractable
         }
         else lean = (cutCenter + up * 0.55f + side * 0.45f) - ct.position;
         Vector3 leanFlat = Vector3.ProjectOnPlane(lean, up);
-        if (leanFlat.magnitude > 0.4f) leanFlat = leanFlat.normalized * 0.4f;
+        if (leanFlat.magnitude > 0.6f) leanFlat = leanFlat.normalized * 0.6f;   // (0.4 was too little: the blade cut alone, his hand hung in the air before it)
         lean = leanFlat + up * Mathf.Clamp(lean.y, -0.42f, 0.05f);
 
-        Vector3 tipDir = (Vector3.down * 0.82f + cutDir * 0.42f - side * 0.18f).normalized;   // blade down into the skin, leaning along the cut
+        Vector3 tipDir = (Vector3.down * hold.x + cutDir * hold.y - side * hold.z).normalized;   // blade down into the skin, leaning along the cut
         Vector3 modelW0 = model != null ? model.position : Vector3.zero;
         Vector3 camP1 = ct.position;
         Vector3 tipStart = tipP, dirStart = tipD;
@@ -336,6 +364,7 @@ public class DeadBodyPuzzle : MonoBehaviour, IInteractable
             ct.position = Vector3.Lerp(camP2, camTarget, e);
             ct.rotation = Quaternion.Slerp(camR2, camTargetR, e);
             if (ik != null) ik.weight = w0 * (1f - e);
+            cutLight.intensity = cutLightPower * (1f - e);
             if (drivenItem != null && drivenParent != null)
             {
                 drivenItem.position = Vector3.Lerp(drivenItem.position, drivenParent.TransformPoint(drivenLocalPos), e);
@@ -345,11 +374,12 @@ public class DeadBodyPuzzle : MonoBehaviour, IInteractable
         }
         if (drivenItem != null)
         {
-            if (drivenParent != null) { drivenItem.SetParent(drivenParent, false); drivenItem.localPosition = drivenLocalPos; drivenItem.localRotation = drivenLocalRot; }
+            if (drivenParent != null) { drivenItem.SetParent(drivenParent, false); drivenItem.localPosition = drivenLocalPos; drivenItem.localRotation = drivenLocalRot; drivenItem.localScale = drivenLocalScale; }   // (without the scale it came back 100 times too small: an empty hand)
             foreach (Renderer r in reEnabled) if (r != null) r.enabled = false;
             reEnabled.Clear();
             drivenItem = null;
         }
+        Destroy(cutLight.gameObject);
         if (grip != null) grip.KeepWhileDetached = false;
         if (model != null) model.localPosition = modelLocal0;
         ct.localPosition = camLocalPos0; ct.localRotation = camLocalRot0;
@@ -388,8 +418,11 @@ public class DeadBodyPuzzle : MonoBehaviour, IInteractable
         }
     }
 
+    public static float cutNear = 0.2f, cutLightPower = 1.05f;   // how far the cut lies towards him; light on it
+    public static Vector3 lightAt = new Vector3(0.75f, 0.2f, -0.6f);   // up, towards him, along the cut: from his left, so that his right arm is not glaring white
+    public static Vector3 hold = new Vector3(0.8f, 0.45f, 0.25f);         // the blade: down, along the cut, away from him
     private Transform drivenItem, drivenParent;
-    private Vector3 drivenLocalPos, tipLocalItem, dirLocalItem = Vector3.forward;
+    private Vector3 drivenLocalPos, drivenLocalScale = Vector3.one, tipLocalItem, dirLocalItem = Vector3.forward;
     private Quaternion drivenLocalRot;
     private readonly List<Renderer> reEnabled = new List<Renderer>();
 

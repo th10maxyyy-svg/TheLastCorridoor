@@ -74,6 +74,21 @@ public class HeldItemView : MonoBehaviour
     /// <summary>The soft movement of anything held in front of the camera (camera space). Also used by the taser.</summary>
     public Vector3 Sway { get; private set; }
 
+    private readonly Collider[] near = new Collider[8];
+    /// <summary>Free room in front of the eyes (up to 0.8 m); door = it is a door that stands there.</summary>
+    private float Clear(out bool door)
+    {
+        Transform t = cam.transform; float best = 0.8f; door = false;
+        int n = Physics.OverlapSphereNonAlloc(t.position, 0.14f, near, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++) if (HeadlampController.IsDoor(near[i])) { door = true; return 0.14f; }
+        for (int i = 0; i < 5; i++)
+        {
+            Vector3 side = i == 0 ? Vector3.zero : i == 1 ? t.right : i == 2 ? -t.right : i == 3 ? t.up : -t.up;
+            if (Physics.Raycast(t.position, (t.forward + side * 0.6f).normalized, out RaycastHit h, best, ~0, QueryTriggerInteraction.Ignore) && !h.transform.IsChildOf(transform)) { best = h.distance; door = HeadlampController.IsDoor(h.collider); }
+        }
+        return best;
+    }
+
     void LateUpdate()
     {
         if (cam == null || Time.deltaTime <= 0f) return;
@@ -88,7 +103,13 @@ public class HeldItemView : MonoBehaviour
         if (light == 0f && free && lamp != null && lamp.IsOn) light = 0.15f * Mathf.Max(player.IsSprinting ? 0.8f : 0f, Mathf.InverseLerp(6f, 32f, Mathf.DeltaAngle(0f, cam.transform.eulerAngles.x)));
         if (light < 0.16f && free && FirstPersonBody.Touching) light = lamp != null && lamp.IsOn ? 0.16f : 0.05f;
         fill.range = item || taser ? 0.85f : 2.4f;      // (down to his shoes)
-        fill.intensity = Mathf.MoveTowards(fill.intensity, light, Time.deltaTime * (FirstPersonBody.Touching ? 2.5f : 1f));
+        if (light > 0f || fill.intensity > 0f)   // close to a door (and a little: a wall) it made everything white
+        {
+            float room = Mathf.Pow(Mathf.Clamp01(Clear(out bool atDoor) / 0.8f), 2.2f);
+            light *= atDoor ? room : Mathf.Max(0.5f, room);
+        }
+        fill.intensity = light < fill.intensity ? Mathf.Lerp(fill.intensity, light, 1f - Mathf.Exp(-18f * Time.deltaTime)) : Mathf.MoveTowards(fill.intensity, light, Time.deltaTime * (FirstPersonBody.Touching ? 2.5f : 1f));
+        HeadlampController.Hand = Vector3.one * 999f;
         fill.enabled = fill.intensity > 0.005f;
 
         if (ik == null && item) ik = ArmIK.For(gameObject, grip.Hand);
@@ -132,6 +153,8 @@ public class HeldItemView : MonoBehaviour
             at = at.normalized * Mathf.Clamp(at.magnitude - 0.14f, 0.2f, 0.66f);
             p = Vector3.Lerp(p, at + new Vector3(0.03f, -0.03f, 0f), reach);
             ik.shoulder += c.TransformDirection(at.normalized) * (0.22f * reach);      // he leans in
+            HeadlampController.Hand = c.TransformPoint(p);
+            fill.intensity = Mathf.Min(fill.intensity, Mathf.Lerp(0.32f, 0.13f, reach) * HeadlampController.Spare(fill.transform.position, 0.48f));
         }
 
         ik.owner = this;
@@ -168,5 +191,6 @@ public class HeldItemView : MonoBehaviour
     {
         if (ik != null && ik.owner == this) { ik.weight = 0f; ik.useHandPose = false; ik.owner = null; }
         if (fill != null) fill.enabled = false;
+        HeadlampController.Hand = Vector3.one * 999f;
     }
 }
