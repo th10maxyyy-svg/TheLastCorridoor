@@ -123,10 +123,11 @@ public class MenuShow : MonoBehaviour
         {
             StartCoroutine(Fade(title, 1f, 1.6f));
             yield return new WaitForSeconds(1.7f);
-            StartCoroutine(Fade(pressKey, 1f, 0.8f));
+            Coroutine appear = StartCoroutine(Fade(pressKey, 1f, 0.8f));
             while (!AnyKey()) yield return null;
             UISound.Click();
             seenTitle = true;
+            StopCoroutine(appear);      // a quick key press: the text must not go on appearing behind the menu
             StartCoroutine(Fade(pressKey, 0f, 0.25f));
         }
         else StartCoroutine(Fade(title, 1f, 0.9f));
