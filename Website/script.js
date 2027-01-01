@@ -53,8 +53,8 @@ document.querySelectorAll('.card-tilt').forEach(el => {
     });
 });
 
-// 5. Direct Download Setup (GitHub Release v1.0)
-const DOWNLOAD_URL = 'https://github.com/th10maxyyy-svg/TheLastCorridoor/releases/download/v1.0/TheLastCorridor_Windows.zip';
+// 5. Direct Download Setup (GitHub Release v1.1)
+const DOWNLOAD_URL = 'https://github.com/th10maxyyy-svg/TheLastCorridoor/releases/download/v1.1/TheLastCorridor_Windows.zip';
 const downloadLink = document.getElementById('download-link');
 if (downloadLink) downloadLink.href = DOWNLOAD_URL;
 
