@@ -72,7 +72,9 @@ public class PlayerBehaviorTracker : MonoBehaviour
         "Hint: When you hear his footsteps, find a cupboard and press E to hide.",
         "Hint: Read the notes - they tell you where the next key or code is.",
         "Hint: Sprinting is loud and drains stamina. Walk when he is near.",
-        "Hint: Broken glass on the floor makes noise. Step around it.",
+        "Hint: Broken glass cuts and makes noise. Crouch (Ctrl) to step over it.",
+        "Hint: A burning headlamp is seen from far away. Turn it off (F) and stay low.",
+        "Hint: If he checks your hiding spot, hold SPACE and keep your breath.",
     };
 
     // ------------------------------------------------------------------------------------------------ lifecycle

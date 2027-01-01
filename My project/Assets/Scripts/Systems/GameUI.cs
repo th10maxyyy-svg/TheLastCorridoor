@@ -102,6 +102,9 @@ public class GameUI : MonoBehaviour
             go.AddComponent<ScareDirector>();
             go.AddComponent<AmbientMusic>();
             go.AddComponent<PresentationMode>();
+            go.AddComponent<PlayerFeel>();
+            go.AddComponent<HidingBreath>();
+            go.AddComponent<AsylumLife>();
         }
         controlsChecked = false;
     }
@@ -114,7 +117,7 @@ public class GameUI : MonoBehaviour
         instance.OpenPanel(targets[Mathf.Clamp(which, 0, 2)], Panel.None);
     }
 
-    public static bool IsMenuPanelOpen { get { return instance != null && instance.mode == Mode.Menu && instance.panel != Panel.None; } }
+    public static bool IsMenuPanelOpen { get { return CreditsRoll.Open || instance != null && instance.mode == Mode.Menu && instance.panel != Panel.None; } }
 
     private GraphicRaycaster[] menuRays;
     private float raycastReenableAt;
@@ -149,14 +152,15 @@ public class GameUI : MonoBehaviour
     }
 
     // ============================================================================================ toasts
-    private class ToastMsg { public string title, text; public float start; public bool gold; public CanvasGroup view; }
+    private class ToastMsg { public string title, text, picture; public float start; public bool gold; public CanvasGroup view; }
     private static readonly List<ToastMsg> toasts = new List<ToastMsg>();
-    private const float ToastTime = 4.5f;
+    private const float ToastTime = 5f;
 
-    public static void Toast(string title, string text, bool gold = false)
+    /// <summary>A pop-up at the top right. picture = a photograph from Resources/Achievements that is shown next to it.</summary>
+    public static void Toast(string title, string text, bool gold = false, string picture = null)
     {
         if (toasts.Count > 6) { if (toasts[0].view != null) Destroy(toasts[0].view.gameObject); toasts.RemoveAt(0); }
-        toasts.Add(new ToastMsg { title = title, text = text, gold = gold, start = -1f });
+        toasts.Add(new ToastMsg { title = title, text = Pad.Say(text), gold = gold, picture = picture, start = -1f });
     }
 
     // ============================================================================================ ending summary (FR_56)
@@ -284,9 +288,9 @@ public class GameUI : MonoBehaviour
             if (summary != null)
             {
                 Cursor.lockState = CursorLockMode.None;
-                Cursor.visible = true;
+                Cursor.visible = !Pad.Active;
             }
-            else if (Input.GetKeyDown(KeyCode.Escape) && !keypadOpen && !keypadOpenLastFrame)
+            else if (Pad.Down(KeyCode.Escape) && !keypadOpen && !keypadOpenLastFrame)
             {
                 if (paused) Back();
                 else Pause(Panel.Pause);
@@ -306,7 +310,7 @@ public class GameUI : MonoBehaviour
                     Pause(Panel.Controls); returnPanel = Panel.None;
                 }
             }
-            else if (Input.GetKeyDown(KeyCode.Tab) || Input.GetKeyDown(KeyCode.J))
+            else if (Pad.Down(KeyCode.Tab) || Input.GetKeyDown(KeyCode.J))
             {
                 if (paused && panel == Panel.Journal && returnPanel == Panel.None) Resume();
                 else if (!paused && CanPause()) { journalTab = 0; Pause(Panel.Journal); returnPanel = Panel.None; }
@@ -315,14 +319,14 @@ public class GameUI : MonoBehaviour
             if (paused)
             {
                 Cursor.lockState = CursorLockMode.None;
-                Cursor.visible = true;
+                Cursor.visible = !Pad.Active;
                 if (Time.timeScale != 0f) Time.timeScale = 0f;
             }
             keypadOpenLastFrame = keypadOpen;
         }
         else if (mode == Mode.Menu)
         {
-            if (Input.GetKeyDown(KeyCode.Escape) && panel != Panel.None) Back();
+            if (Pad.Down(KeyCode.Escape) && panel != Panel.None) Back();
 
             bool open = panel != Panel.None;
             if (open) raycastReenableAt = Time.unscaledTime + 0.25f;
@@ -366,15 +370,16 @@ public class GameUI : MonoBehaviour
         Listen(ui.settingsBack, Back);
         Listen(ui.achBack, Back);
         Listen(ui.journalBack, Back);
-        Listen(ui.settingsReset, () => { GameSettings.ResetToDefaults(); GraphicsQuality.ResetToDefaults(); SyncSettings(); });
+        Listen(ui.settingsReset, () => { GameSettings.ResetToDefaults(); GraphicsQuality.ResetToDefaults(); Subtitles.Mode = 1; SyncSettings(); });
         if (ui.graphicsRows != null)
             for (int i = 0; i < ui.graphicsRows.Length; i++)
             {
                 int k = i;
-                Listen(ui.graphicsRows[i].prev, () => { GraphicsQuality.Cycle(k, -1); RefreshSettingValues(); });
-                Listen(ui.graphicsRows[i].next, () => { GraphicsQuality.Cycle(k, +1); RefreshSettingValues(); });
+                Listen(ui.graphicsRows[i].prev, () => { if (k == 5) Subtitles.Mode--; else GraphicsQuality.Cycle(k, -1); RefreshSettingValues(); });
+                Listen(ui.graphicsRows[i].next, () => { if (k == 5) Subtitles.Mode++; else GraphicsQuality.Cycle(k, +1); RefreshSettingValues(); });
             }
         for (int i = 0; i < ui.journalTabs.Length; i++) { int k = i; Listen(ui.journalTabs[i], () => { journalTab = k; FillJournal(); }); }
+        if (ui.jCardButtons != null) for (int i = 0; i < ui.jCardButtons.Length; i++) { int k = i; Listen(ui.jCardButtons[i], () => ShowCard(k, true)); }
         Listen(ui.confirmYes, () => { if (panel == Panel.ConfirmQuit) QuitGame(); else LeaveToMainMenu(); });
         Listen(ui.confirmNo, () => OpenPanel(Panel.Pause, Panel.Pause));
         Listen(ui.sumContinue, () => summary = null);
@@ -427,7 +432,7 @@ public class GameUI : MonoBehaviour
         bool showPanels = summary == null && ((game && paused) || (mode == Mode.Menu && panel != Panel.None));
         Panel shown = game && paused && panel == Panel.None ? Panel.Pause : panel;
 
-        TLCCanvas.SetActive(ui.hud, game && !paused && summary == null);
+        TLCCanvas.SetActive(ui.hud, game && !paused && summary == null && (player == null || !player.isDead));   // no HUD over the death scene
         TLCCanvas.SetActive(ui.panels, showPanels);
         TLCCanvas.SetActive(ui.pausePanel, showPanels && shown == Panel.Pause);
         TLCCanvas.SetActive(ui.slotsPanel, showPanels && (shown == Panel.Save || shown == Panel.Load));
@@ -436,6 +441,7 @@ public class GameUI : MonoBehaviour
         TLCCanvas.SetActive(ui.journalPanel, showPanels && shown == Panel.Journal);
         TLCCanvas.SetActive(ui.confirmPanel, showPanels && (shown == Panel.ConfirmMenu || shown == Panel.ConfirmQuit));
         TLCCanvas.SetActive(ui.controlsPanel, showPanels && shown == Panel.Controls);
+        TLCCanvas.SetActive(ui.controlsKeyRow, !Pad.Active);
         TLCCanvas.SetActive(ui.summaryPanel, summary != null);
 
         RefreshObjective(game);
@@ -447,7 +453,7 @@ public class GameUI : MonoBehaviour
             {
                 ObjectiveTracker t = ObjectiveTracker.Instance;
                 ObjectiveTracker.Objective cur = t != null ? t.Current() : null;
-                TLCCanvas.SetText(ui.pauseObjective, cur != null ? "<b>Objective:</b> " + t.TitleWithProgress(cur) : "");
+                TLCCanvas.SetText(ui.pauseObjective, cur != null ? t.TitleWithProgress(cur) : "");
             }
             if (shown == Panel.Save || shown == Panel.Load)
                 TLCCanvas.SetText(ui.slotsMessage, Time.unscaledTime - panelMessageTime > 6f ? "" : panelMessage);
@@ -455,9 +461,11 @@ public class GameUI : MonoBehaviour
         }
     }
 
+    private bool doneShown;
+
     private void RefreshObjective(bool game)
     {
-        bool show = game && !paused && summary == null && player != null && player.enabled && !player.isDead && !player.isCinematicPlaying;
+        bool show = game && !paused && summary == null && !IntroCinematicManager.Playing && player != null && player.enabled && !player.isDead && !player.isCinematicPlaying && !player.IsWakingUp;
         ObjectiveTracker tracker = ObjectiveTracker.Instance;
         if (tracker == null) show = false;
         TLCCanvas.SetActive(ui.objectivePanel, show);
@@ -466,6 +474,13 @@ public class GameUI : MonoBehaviour
         ObjectiveTracker.Objective cur = tracker.Current();
         string header = tracker.IsGated ? "OBJECTIVE" : "OBJECTIVE   " + tracker.DoneCount() + "/" + tracker.Objectives.Count;
         string body = cur != null ? tracker.TitleWithProgress(cur) : "Survive.";
+        bool finished = ObjectiveTracker.JustDone != null;
+        if (finished)
+        {
+            if (!doneShown) { doneShown = true; ObjectiveTracker.JustDoneAt = Time.unscaledTime; }   // (after a cinematic: from the moment it can be seen)
+            body = ObjectiveTracker.JustDone;
+            if (Time.unscaledTime - ObjectiveTracker.JustDoneAt > 2.6f) { ObjectiveTracker.JustDone = null; doneShown = false; UISound.Notify(); }
+        }
         int colon = body.IndexOf(": ");
         if (colon > 0 && body.Substring(0, colon) == body.Substring(0, colon).ToUpper())
         {
@@ -473,6 +488,10 @@ public class GameUI : MonoBehaviour
             body = body.Substring(colon + 2);
             if (body.Length > 0) body = char.ToUpper(body[0]) + body.Substring(1);
         }
+        bool lie = ObjectiveTracker.FalseText != null;
+        if (lie) { header = ""; body = ObjectiveTracker.FalseText; }
+        else if (finished) header = "COMPLETED";
+        ui.objHeader.color = finished ? TLCUIFactory.Gold : TLCUIFactory.Blood;
         if (ui.objHeader.text != header) ui.objHeader.text = header;
         if (ui.objBody.text != body) ui.objBody.text = body;
     }
@@ -480,6 +499,11 @@ public class GameUI : MonoBehaviour
     private void RefreshToasts()
     {
         if (ui.toastTemplate == null) return;
+        if (IntroCinematicManager.Playing || summary != null || (player != null && (player.isDead || player.isCinematicPlaying)))
+        {
+            foreach (ToastMsg t in toasts) if (t.view != null) { t.view.alpha = 0f; t.start += Time.unscaledDeltaTime; }       // pop-ups wait until the film is over
+            return;
+        }
         for (int i = 0; i < toasts.Count; i++)
         {
             ToastMsg t = toasts[i];
@@ -503,9 +527,22 @@ public class GameUI : MonoBehaviour
                 r.texts[0].text = t.title;
                 r.texts[0].color = t.gold ? TLCUIFactory.Gold : TLCUIFactory.Blood;
                 r.texts[1].text = t.text;
-                r.images[0].color = t.gold ? new Color(0.45f, 0.33f, 0.05f, 0.95f) : TLCUIFactory.Red;
+                r.images[0].color = t.gold ? TLCUIFactory.Gold : TLCUIFactory.Blood;
+                if (r.images.Length > 1 && r.images[1] != null)
+                {
+                    Sprite pic = string.IsNullOrEmpty(t.picture) ? null : Resources.Load<Sprite>("Achievements/" + t.picture);
+                    r.images[1].gameObject.SetActive(pic != null);
+                    r.images[1].sprite = pic;
+                    LayoutElement size = r.GetComponent<LayoutElement>();
+                    if (size != null) size.minHeight = pic != null ? 104f : 0f;
+                    VerticalLayoutGroup box = r.GetComponent<VerticalLayoutGroup>();
+                    if (box != null && pic != null) box.padding.left = 118;                 // the words stay beside the photograph
+                }
                 t.view = r.GetComponent<CanvasGroup>();
+                UISound.Notify();
             }
+            float grow = 1f - Mathf.Clamp01(age * 4f); grow = 1f - grow * grow;
+            t.view.transform.localScale = new Vector3(1f, grow, 1f);
             t.view.alpha = Mathf.Clamp01(Mathf.Min(age * 4f, (ToastTime - age) * 2f));
         }
     }
@@ -532,6 +569,23 @@ public class GameUI : MonoBehaviour
                 break;
         }
         RefreshUI();
+        if (mode == Mode.Menu) PlaceForMenu();
+    }
+
+    /// <summary>In the main menu the windows stand on the left, where the menu was, and the joker stays in the picture: he watches.</summary>
+    private void PlaceForMenu()
+    {
+        float width = ((RectTransform)ui.transform).rect.width;
+        foreach (GameObject p in new[] { ui.slotsPanel, ui.achievementsPanel, ui.settingsPanel, ui.confirmPanel, ui.controlsPanel })
+        {
+            if (p == null) continue;
+            if (p.transform.Find("Dim") is Transform d && d.TryGetComponent(out Image dim)) dim.color = new Color(0f, 0f, 0f, 0.22f);
+            if (p.transform.Find("Window") is RectTransform w)
+            {
+                if (w.TryGetComponent(out Image back)) { Color c = back.color; c.a = 0.80f; back.color = c; }
+                w.anchoredPosition = new Vector2(-width * 0.5f + 72f + w.rect.width * 0.5f, w.anchoredPosition.y);
+            }
+        }
     }
 
     // ---- save / load (FR_38, FR_42)
@@ -607,7 +661,7 @@ public class GameUI : MonoBehaviour
         ui.settingRows[3].value.text = GameSettings.MouseSensitivity.ToString("0.0") + "x";
         if (ui.graphicsRows != null)
             for (int i = 0; i < ui.graphicsRows.Length; i++)
-                if (ui.graphicsRows[i] != null && ui.graphicsRows[i].value != null) ui.graphicsRows[i].value.text = GraphicsQuality.ValueText(i);
+                if (ui.graphicsRows[i] != null && ui.graphicsRows[i].value != null) ui.graphicsRows[i].value.text = i == 5 ? Subtitles.ModeText : GraphicsQuality.ValueText(i);
         if (ui.graphicsInfo != null) ui.graphicsInfo.text = GraphicsQuality.InfoText();
     }
 
@@ -616,7 +670,7 @@ public class GameUI : MonoBehaviour
     {
         IReadOnlyList<GameProgress.AchievementDef> list = GameProgress.Achievements;
         int unlocked = GameProgress.UnlockedCount();
-        ui.achSummary.text = unlocked + " / " + list.Count + " unlocked        ·        Endings discovered: " + GameProgress.EndingsSeen() + " / " + GameProgress.EndingCount;
+        ui.achSummary.text = unlocked + " / " + list.Count + " found          Endings  " + GameProgress.EndingsSeen() + " / " + GameProgress.EndingCount;
         ui.achBarFill.anchorMax = new Vector2((float)unlocked / Mathf.Max(1, list.Count), 1f);
 
         TLCCanvas.Clear(ui.achContent, ui.achTemplate);
@@ -629,9 +683,15 @@ public class GameUI : MonoBehaviour
             bool secret = !got && a.hidden;
             c.card.Set(got);
             c.texts[0].text = secret ? "???" : a.title;
-            c.texts[0].color = got ? new Color(1f, 0.86f, 0.52f) : new Color(0.80f, 0.74f, 0.68f);
+            c.texts[0].color = got ? new Color(1f, 0.97f, 0.93f) : TLCUIFactory.Dim;
+            if (c.images.Length > 1)
+            {
+                Sprite pic = Resources.Load<Sprite>("Achievements/" + (secret ? "SECRET" : a.id));
+                c.images[1].sprite = pic; c.images[1].enabled = pic != null;
+                c.images[1].color = got ? Color.white : secret ? new Color(1f, 1f, 1f, 0.5f) : new Color(0.34f, 0.33f, 0.33f, 1f);
+            }
             c.texts[1].text = got ? "UNLOCKED" : "LOCKED";
-            c.texts[1].color = got ? new Color(1f, 0.70f, 0.22f) : new Color(0.50f, 0.42f, 0.38f);
+            c.texts[1].color = got ? TLCUIFactory.Blood : new Color(0.42f, 0.40f, 0.38f);
             c.texts[2].text = secret ? "Hidden - keep playing to discover this one." : a.description;
             c.texts[3].text = got ? GameProgress.UnlockDate(a.id) : "";
             bool bar = !got && a.progress != null && save != null;
@@ -659,7 +719,35 @@ public class GameUI : MonoBehaviour
             case 2: FillNotes(); break;
             case 3: FillStats(); break;
             case 4: FillMap(); break;
+            case 5: FillCards(); break;
         }
+        if (journalTab != 5) JokerCards.Quiet();
+    }
+
+    // ---- HIS CARDS: the fifteen cards of the joker's game; a click shows one and he reads it out again
+    private int cardShown = -1;
+    private void FillCards()
+    {
+        if (ui.jCardSlots == null || ui.jCardSlots.Length < JokerCards.Count) return;
+        int last = -1;
+        for (int i = 0; i < JokerCards.Count; i++)
+        {
+            bool has = JokerCards.Has(i); if (has) last = i;
+            ui.jCardSlots[i].texture = JokerCards.Picture(has ? i : -1); ui.jCardButtons[i].interactable = has;
+        }
+        if (cardShown < 0 || !JokerCards.Has(cardShown)) cardShown = last;
+        ShowCard(cardShown, false);
+        int n = JokerCards.Found();
+        ui.jCardHint.text = n == 0 ? "Every key has a card. Every card has a door." : n >= JokerCards.Count ? "A full deck. He has nothing left to deal." : n + " of " + JokerCards.Count + " cards found.  Look for the same sign on a door.";
+    }
+
+    private void ShowCard(int i, bool read)
+    {
+        cardShown = i;
+        ui.jCardBig.texture = JokerCards.Picture(i); ui.jCardBig.color = i < 0 ? new Color(0.45f, 0.43f, 0.42f) : Color.white;
+        ui.jCardName.text = i < 0 ? "No card yet" : JokerCards.Names[i];
+        for (int k = 0; k < JokerCards.Count; k++) ui.jCardSlots[k].rectTransform.localScale = Vector3.one * (k == i ? 1.06f : 1f);
+        if (read && i >= 0) JokerCards.ReadAgain(i);
     }
 
     // ---- MAP: every room of the asylum, floor by floor, with its state
@@ -692,9 +780,9 @@ public class GameUI : MonoBehaviour
                 {
                     string key = r[2];
                     bool haveKey = inv != null && !string.IsNullOrEmpty(key) && !key.ToUpper().Contains("GATE") && inv.HasItem(key);
-                    string need = string.IsNullOrEmpty(key) ? "opened by a puzzle" : key.ToUpper().Contains("GATE") ? "key + 8-digit code" : "needs the " + key;
+                    string need = string.IsNullOrEmpty(key) ? "opened by a puzzle" : key.ToUpper().Contains("GATE") ? "key + 8-digit code" : key.ToLower().Contains("power") ? "no power" : key.ToLower().Contains("code") ? "needs a code" : "needs the " + GameProgress.Nice(key);
                     sb.Append(haveKey ? "<color=#f2c040>■  " + n + "</color>   <size=17><color=#f2c040>key in hand!</color></size>\n"
-                                      : "<color=#c8503a>■  " + n + "</color>   <size=17><color=#8a7f76>" + need + "</color></size>\n");
+                                      : "<color=#d8463a>■  " + n + "</color>   <size=17><color=#8a7f76>" + need + "</color></size>\n");
                 }
                 else if (r[3] == "seen") sb.Append("<color=#e0d6c8>●  " + n + "</color>\n");
                 else sb.Append("<color=#8a7f76>○  " + n + "</color>\n");
@@ -740,10 +828,11 @@ public class GameUI : MonoBehaviour
             Inventory inv = player.GetComponent<Inventory>();
             if (inv != null) inHand = inv.GetHeldItemDisplayName();
         }
-        ui.jItemsInHand.text = "In your hand:  <b>" + (string.IsNullOrEmpty(inHand) ? "nothing" : inHand) + "</b>      (G to drop)";
+        ui.jItemsInHand.text = "In your hand:  <b>" + (string.IsNullOrEmpty(inHand) ? "nothing" : GameProgress.Nice(inHand)) + "</b>      " + Pad.Say("(G to drop)");
 
         TLCCanvas.Clear(ui.jItemsContent, ui.jItemTemplate);
         ui.jItemsEmpty.gameObject.SetActive(items.Count == 0);
+        ui.jItemName.transform.parent.gameObject.SetActive(items.Count > 0);      // no empty sheet
         if (items.Count == 0)
         {
             ui.jItemName.text = ""; ui.jItemDesc.text = ""; ui.jItemFoot.text = "";
@@ -757,7 +846,7 @@ public class GameUI : MonoBehaviour
             Button b = TLCCanvas.Spawn<Button>(ui.jItemTemplate, ui.jItemsContent);
             if (b == null) break;
             bool held = string.Equals(items[i], inHand, System.StringComparison.OrdinalIgnoreCase);
-            b.GetComponentInChildren<Text>().text = (held ? "> " : "") + items[i];
+            b.GetComponentInChildren<Text>().text = (held ? "> " : "") + GameProgress.Nice(items[i]);
             TLCUIFactory.SetButtonColors(b, i == selectedItem);
             int k = i;
             b.onClick.AddListener(() => { selectedItem = k; FillItems(); });
@@ -767,7 +856,7 @@ public class GameUI : MonoBehaviour
         {
             string name = items[selectedItem];
             bool held = string.Equals(name, inHand, System.StringComparison.OrdinalIgnoreCase);
-            ui.jItemName.text = name.ToUpperInvariant();
+            ui.jItemName.text = GameProgress.Nice(name).ToUpperInvariant();
             ui.jItemDesc.text = GameProgress.DescribeItem(name);
             ui.jItemFoot.text = held ? "You are holding this." : "You only have one free hand - pick it up again where you left it.";
         }
@@ -779,21 +868,21 @@ public class GameUI : MonoBehaviour
         }
     }
 
-    private class NoteEntry { public string id, text, title; }
+    private class NoteEntry { public string id, text, title, sheet; }
 
     private List<NoteEntry> ReadNotes()
     {
         List<NoteEntry> notes = new List<NoteEntry>();
         SaveData d = GameProgress.CurrentSave;
         if (d == null) return notes;
-        Dictionary<string, string> texts = new Dictionary<string, string>();
+        Dictionary<string, string> texts = new Dictionary<string, string>(), sheets = new Dictionary<string, string>();
         foreach (ReadableNote n in FindObjectsByType<ReadableNote>(FindObjectsInactive.Include))
         {
             string id = SaveManager.GetSceneObjectId(n.transform);
-            if (!texts.ContainsKey(id)) texts[id] = n.noteText;
+            if (!texts.ContainsKey(id)) { texts[id] = n.noteText; sheets[id] = NoteView.PictureOf(n); }
         }
         foreach (string id in SaveManager.SplitList(d.notesReadCSV))
-            if (texts.TryGetValue(id, out string text)) notes.Add(new NoteEntry { id = id, text = text });
+            if (texts.TryGetValue(id, out string text)) notes.Add(new NoteEntry { id = id, text = text, sheet = sheets[id] });
 
         List<GameProgress.LoreEntry> lore = GameProgress.AllLoreInScene();   // hidden lore (FR_64) after the notes
         foreach (string id in SaveManager.SplitList(d.loreFoundCSV))
@@ -811,6 +900,7 @@ public class GameUI : MonoBehaviour
                                "        Hidden lore: " + GameProgress.LoreFoundCount() + " / " + GameProgress.AllLoreInScene().Count;
         TLCCanvas.Clear(ui.jNotesContent, ui.jNoteTemplate);
         ui.jNotesEmpty.gameObject.SetActive(notes.Count == 0);
+        ui.jNoteHeading.transform.parent.gameObject.SetActive(notes.Count > 0);
         if (notes.Count == 0) { ui.jNoteHeading.text = ""; ui.jNoteText.text = ""; return; }
         if (selectedNote < 0 || selectedNote >= notes.Count) selectedNote = notes.Count - 1;
 
@@ -827,7 +917,37 @@ public class GameUI : MonoBehaviour
         }
         NoteEntry n = notes[selectedNote];
         ui.jNoteHeading.text = n.title != null ? "HIDDEN LORE - " + n.title.ToUpperInvariant() : "NOTE " + (selectedNote + 1);
-        ui.jNoteText.text = "<i>\"" + n.text + "\"</i>";
+        ui.jNoteText.text = n.text;
+        ShowSheet(n.sheet);
+    }
+
+    // the sheet itself beside its words
+    private RawImage noteSheet;
+    private Vector2 noteTextSize, noteTextAt;
+    private void ShowSheet(string picture)
+    {
+        RectTransform words = ui.jNoteText.rectTransform, box = (RectTransform)words.parent;
+        if (noteSheet == null)
+        {
+            noteTextSize = words.sizeDelta; noteTextAt = words.anchoredPosition;
+            GameObject g = new GameObject("Sheet", typeof(RectTransform)); g.transform.SetParent(box, false);
+            noteSheet = g.AddComponent<RawImage>(); noteSheet.raycastTarget = false;
+            noteSheet.rectTransform.anchorMin = noteSheet.rectTransform.anchorMax = noteSheet.rectTransform.pivot = new Vector2(1f, 0.5f);
+        }
+        Texture2D t = picture != null ? Resources.Load<Texture2D>(picture) : null;
+        noteSheet.texture = t; noteSheet.enabled = t != null;
+        float wide = 0f;
+        if (t != null)
+        {
+            float fit = Mathf.Min((box.rect.height - 36f) / t.height, box.rect.width * 0.54f / t.width);
+            noteSheet.rectTransform.sizeDelta = new Vector2(t.width, t.height) * fit;
+            noteSheet.rectTransform.anchoredPosition = new Vector2(-20f, 0f);
+            noteSheet.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -0.8f);
+            wide = t.width * fit + 34f;
+        }
+        bool fixedWidth = Mathf.Approximately(words.anchorMin.x, words.anchorMax.x);
+        words.sizeDelta = noteTextSize - new Vector2(wide, 0f);
+        words.anchoredPosition = fixedWidth ? noteTextAt - new Vector2(wide * words.pivot.x, 0f) : noteTextAt - new Vector2(wide * (1f - words.pivot.x), 0f) ;
     }
 
     private void FillStats()
@@ -895,7 +1015,7 @@ public class GameUI : MonoBehaviour
         List<string> names = new List<string>();
         foreach (string id in s.newAchievements)
             foreach (GameProgress.AchievementDef a in GameProgress.Achievements) if (a.id == id) names.Add(a.title);
-        ui.sumNewAch.text = names.Count > 0 ? "New achievements: " + string.Join(", ", names.ToArray()) : "";
+        ui.sumNewAch.text = names.Count > 0 ? "New achievements:  " + string.Join("   \u00B7   ", names.ToArray()) : "";
         RefreshUI();
     }
 }

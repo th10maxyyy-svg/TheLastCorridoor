@@ -1,61 +1,56 @@
 using UnityEngine;
-using UnityEngine.UI;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
-/// <summary>One button of the bottom menu bar: dim when idle, bright + slightly bigger + glowing underline when selected (mouse or keyboard).</summary>
+/// <summary>One entry of the main menu: quiet bone-coloured letters; the chosen one is white, steps forward and has a dry stroke of blood behind it.</summary>
 [RequireComponent(typeof(Button))]
 public class MenuBarItem : MonoBehaviour, IPointerEnterHandler
 {
-    public Image icon;
-    public Image underline;
-    [Tooltip("The featured button (RESUME) pulses softly even when it is not selected")]
-    public bool featured;
+    public Text label;
+    public Image stroke;
+    public Image mark;
+    [TextArea] public string about = "";
+    [Tooltip("RESUME: shows the time and progress of the last save")] public bool showsLastSave;
+    [Tooltip("ACHIEVEMENTS: shows how many are unlocked")] public bool showsAchievements;
     [HideInInspector] public MenuBarController bar;
     [HideInInspector] public bool selected;
 
     private Button button;
     private float glow;
-    private Vector3 baseScale = Vector3.one;
-    private static readonly Color Ember = new Color(0.95f, 0.38f, 0.13f, 1f);
-
-    void Awake()
-    {
-        button = GetComponent<Button>();
-        baseScale = transform.localScale;
-    }
+    private Vector2 home;
+    private bool ready;
+    private static readonly Color Idle = new Color(0.72f, 0.68f, 0.62f, 0.78f), Chosen = new Color(1f, 0.97f, 0.93f, 1f), Dead = new Color(0.6f, 0.57f, 0.53f, 0.25f);
 
     public bool Usable { get { if (button == null) button = GetComponent<Button>(); return button != null && button.interactable; } }
 
     public void Click() { if (Usable) button.onClick.Invoke(); }
 
-    public void OnPointerEnter(PointerEventData e)
+    public void OnPointerEnter(PointerEventData e) { if (bar != null && Usable) bar.Select(this); }
+
+    public string Hint()
     {
-        if (bar != null && Usable) bar.Select(this);
+        if (showsLastSave)
+        {
+            SaveSlots.SlotInfo s = SaveSlots.GetInfo(0);
+            return s.valid ? s.details : about;
+        }
+        if (showsAchievements) return GameProgress.UnlockedCount() + " of " + GameProgress.Achievements.Count + " found      Endings " + GameProgress.EndingsSeen() + " of " + GameProgress.EndingCount;
+        return about;
     }
 
     void Update()
     {
+        if (!ready) { ready = true; if (label != null) home = label.rectTransform.anchoredPosition; }
         bool usable = Usable;
-        float target = (selected && usable) ? 1f : 0f;
-        glow = Mathf.MoveTowards(glow, target, Time.unscaledDeltaTime * 6f);
-
-        float c = usable ? Mathf.Lerp(0.74f, 1f, glow) : 0.38f;
-        if (icon != null) icon.color = new Color(c, c, c, 1f);
-        transform.localScale = baseScale * Mathf.Lerp(1f, 1.08f, glow);
-
-        if (underline != null)
+        glow = Mathf.MoveTowards(glow, selected && usable ? 1f : 0f, Time.unscaledDeltaTime * 7f);
+        float g = 1f - (1f - glow) * (1f - glow);
+        if (label != null)
         {
-            float w = glow;
-            float a = glow;
-            if (featured && usable && glow < 1f)
-            {
-                float p = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.2f);
-                w = Mathf.Max(glow, 0.30f + 0.12f * p);
-                a = Mathf.Max(glow, 0.35f + 0.25f * p);
-            }
-            Vector3 s = underline.rectTransform.localScale;
-            underline.rectTransform.localScale = new Vector3(w, 1f, 1f);
-            underline.color = new Color(Ember.r, Ember.g, Ember.b, a);
+            label.color = usable ? Color.Lerp(Idle, Chosen, g) : Dead;
+            label.rectTransform.anchoredPosition = home + new Vector2(22f * g, 0f);
+            label.rectTransform.localScale = Vector3.one * Mathf.Lerp(1f, 1.07f, g);
         }
+        if (stroke != null) { stroke.fillAmount = g; Color c = stroke.color; c.a = 0.62f * g; stroke.color = c; }
+        if (mark != null) { mark.rectTransform.localScale = new Vector3(1f, g, 1f); }
     }
 }

@@ -25,6 +25,12 @@ public class RespawnManager : MonoBehaviour
     public string secondDeathTitle = "YOU WON'T BE SO LUCKY AGAIN.";
     public string secondDeathLine = "Next time, he keeps you.";
 
+    [Tooltip("Killed by a trap, gas or electricity: he does not let the house have you")]
+    public string trapFirstTitle = "HE PULLED YOU OUT.";
+    public string trapFirstLine = "You do not get to die without him.";
+    public string trapSecondTitle = "HE PULLED YOU OUT AGAIN.";
+    public string trapSecondLine = "The last one belongs to him.";
+
     private string msgTitle, msgLine, msgLives;
     private float msgStart = -1f;
 
@@ -72,6 +78,8 @@ public class RespawnManager : MonoBehaviour
         {
             pc.ForceUnlock();
             Debug.Log("[Respawn] Player unlocked after respawn.");
+            if (IntroState.wakeAfterDeath) pc.TriggerRespawnWakeUp();
+            IntroState.wakeAfterDeath = false;
         }
 
         // Projector video must never play after a respawn
@@ -118,6 +126,8 @@ public class RespawnManager : MonoBehaviour
         SaveManager sm = SaveManager.instance;
         if (sm == null) yield break;
         SaveData data = sm.currentSaveData;
+        PlayerStats stats = FindAnyObjectByType<PlayerStats>();
+        if (stats != null) stats.RestoreHealth(data.health);
 
         // 1. Items lying on the floor (dropped by the player, or released from a smashed jar)
         foreach (KeyValuePair<string, Vector3> entry in sm.GetDroppedItems())
@@ -172,6 +182,8 @@ public class RespawnManager : MonoBehaviour
     private IEnumerator FadeOutBlackScreen()
     {
         // Foran fade out shuru karo
+        // after a death the player's eyes open by themselves (RespawnWakeUp): the black screen just goes away behind them
+        if (IntroState.wakeAfterDeath) { yield return new WaitForSeconds(0.6f); if (blackScreen != null) blackScreen.alpha = 0f; }
         while (blackScreen != null && blackScreen.alpha > 0)
         {
             blackScreen.alpha -= Time.deltaTime * 0.5f;
@@ -191,6 +203,14 @@ public class RespawnManager : MonoBehaviour
         if (SaveManager.instance != null && basementRespawn != null)
             SaveManager.instance.SavePlayerTransform(basementRespawn.position, basementRespawn.rotation);
 
+        // his voice for the black screen (he himself is gone by then)
+        JokerVoice joker = FindAnyObjectByType<JokerVoice>(FindObjectsInactive.Include);
+        AudioClip lastWord = joker == null || !DeathScenes.KilledByClown ? null : joker.Named(livesRemaining <= 1 ? "Joker_Life_1" : "Joker_Chuckle_03");
+
+        // the death scene plays first
+        yield return DeathScenes.WaitUntilDone();
+        Subtitles.Clear();   // nothing he said may stay on the black screen
+
         // Fade to black
         if (blackScreen != null)
         {
@@ -209,8 +229,14 @@ public class RespawnManager : MonoBehaviour
         bool lastLife = livesRemaining <= 1;
         msgTitle = lastLife ? secondDeathTitle : firstDeathTitle;
         msgLine = lastLife ? secondDeathLine : firstDeathLine;
+        if (!DeathScenes.KilledByClown)   // a trap, gas or the current got the player, not he
+        {
+            msgTitle = lastLife ? trapSecondTitle : trapFirstTitle;
+            msgLine = lastLife ? trapSecondLine : trapFirstLine;
+        }
         msgLives = lastLife ? "LAST LIFE" : livesRemaining + " LIVES LEFT";
         msgStart = Time.unscaledTime;
+        if (lastWord != null) PlayerFeel.Sound(lastWord, 0.85f);
 
         // 2. Show the new Cinematic Image!
         if (deathImage != null)
@@ -246,6 +272,7 @@ public class RespawnManager : MonoBehaviour
 
         // Respawn reload: intro cinematic/projector must NOT play again
         IntroState.skipIntro = true;
+        IntroState.wakeAfterDeath = true;
 
         // Reload Scene (It will auto-place the player and dropped items in Start)
         SceneLoader.Load(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
@@ -269,6 +296,8 @@ public class RespawnManager : MonoBehaviour
         ui.deathTitle.color = new Color(0.72f, 0.06f, 0.05f, flicker);
 
         float a2 = Mathf.Clamp01((t - msgTitle.Length / 22f - 0.3f) / 0.8f);
+        // the words slowly come closer
+        ui.deathTitle.rectTransform.localScale = Vector3.one * (1f + 0.018f * Mathf.Min(t, 8f));
         ui.deathLine.text = msgLine;
         ui.deathLine.color = new Color(0.88f, 0.84f, 0.76f, a2);
         ui.deathLives.text = msgLives;

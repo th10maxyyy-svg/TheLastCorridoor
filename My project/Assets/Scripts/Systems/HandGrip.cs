@@ -132,23 +132,9 @@ public class HandGrip : MonoBehaviour
         across = (idx - lit).normalized;                                  // little finger -> index finger
         along = Vector3.ProjectOnPlane(mid - h, across).normalized;      // wrist -> fingers
         palmN = Vector3.Cross(along, across).normalized;
-        // Which side is the palm? 1) the way the fingers already bend (a relaxed hand is always a little curled
-        // towards the palm), 2) if the fingers are dead straight: the side the thumb sits on.
-        float bend = 0f;
-        for (int f = 0; f < 4; f++)
-        {
-            Transform p1 = fingers[f][0], p2 = fingers[f][1], p3 = fingers[f][2], tip = fingers[f][3];
-            if (p1 == null || p2 == null || p3 == null) continue;
-            Vector3 v1 = (p2.position - p1.position).normalized;
-            Vector3 v2 = ((tip != null ? tip.position : p3.position + (p3.position - p2.position)) - p2.position).normalized;
-            bend += Vector3.Dot(v2 - v1, palmN);
-        }
-        if (Mathf.Abs(bend) > 0.08f) { if (bend < 0f) palmN = -palmN; }
-        else
-        {
-            Transform th = fingers[4][1] != null ? fingers[4][1] : fingers[4][0];
-            if (th != null && Vector3.Dot(th.position - h, palmN) < 0f) palmN = -palmN;
-        }
+        // Which side is the palm? It is always a RIGHT hand: fingers forward and index finger up = palm to the left, which is
+        // exactly this cross product. (Guessing it from the bend of the fingers failed with this model's straight fingers:
+        // every item was stuck to the BACK of the hand.)
         center = Vector3.Lerp(h, mid, 0.85f);
     }
 
@@ -190,7 +176,7 @@ public class HandGrip : MonoBehaviour
         Vector3[] col = new Vector3[3];
         // the business end (scalpel blade, key bit) comes out on the thumb / index-finger side - never backwards
         heldTipLocal = Vector3.zero;
-        if (ItemTip.TryGetLocal(item, out Vector3 tipL)) heldTipLocal = tipL;
+        if (ItemTip.TryGetLocal(item, out Vector3 tipL)) heldTipLocal = item.name.ToLowerInvariant().Contains("pendel") ? -tipL : tipL;   // the pendulum: the brass disc on top, not the hook
         col[iLong] = heldTipLocal[iLong] < 0f ? -across : across;
         col[iThin] = palmN;
         col[iMid] = Vector3.Cross(across, palmN);

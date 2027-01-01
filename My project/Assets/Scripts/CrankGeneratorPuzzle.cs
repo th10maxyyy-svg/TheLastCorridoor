@@ -55,9 +55,9 @@ public class CrankGeneratorPuzzle : MonoBehaviour, IInteractable
 
     public string GetInteractPrompt()
     {
-        if (isPowered) return "Generator is running.";
-        if (enemyAlerted) return $"Press E rapidly to charge! ({currentCharge}/{clicksRequired})";
-        return "Press E to attach Crank and Charge";
+        if (isPowered) return "The machine has power";
+        if (enemyAlerted) return $"Press E again and again!   {currentCharge} / {clicksRequired}";
+        return "Press E to turn the crank";
     }
 
     public void Interact(PlayerStats player)

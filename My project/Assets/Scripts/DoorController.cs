@@ -29,6 +29,10 @@ public class DoorController : MonoBehaviour, IInteractable
     [Tooltip("If this door should trigger an ambush when unlocked, assign it here.")]
     public CinematicAmbush ambushToTrigger;
 
+    [Header("Furniture (set by Tools / Last Corridor / Furniture doors)")]
+    [Tooltip("The scene shows this leaf standing open by so many degrees; closing brings it back to the frame")]
+    [SerializeField] private float standsOpen = 0f;
+
     private bool isOpen = false;
 
     /// <summary>Fired when the PLAYER opens a door (used by the one-time scares).</summary>
@@ -37,6 +41,8 @@ public class DoorController : MonoBehaviour, IInteractable
     private Quaternion openRotation;
     private bool isInvalidDoorComponent = false;
     private string cachedDoorId;
+    /// <summary>The scene has it locked - also when a saved game has opened it since.</summary>
+    public bool LockedInStory { get; private set; }
 
     void Awake()
     {
@@ -68,6 +74,7 @@ public class DoorController : MonoBehaviour, IInteractable
             return;
         }
 
+        LockedInStory = isLocked;
         cachedDoorId = SaveManager.GetSceneObjectId(transform);
     }
 
@@ -78,9 +85,14 @@ public class DoorController : MonoBehaviour, IInteractable
         closedRotation = transform.localRotation;
         closedLocalPos = transform.localPosition;
         SetupSafeHinge();
+        SetupPairHinge();
 
         // Calculate target rotation based on the chosen axis
-        openRotation = closedRotation * Quaternion.AngleAxis(openAngle, rotationAxis);
+        trueClosed = closedRotation * Quaternion.AngleAxis(-standsOpen, rotationAxis);
+        fullOpen = trueClosed * Quaternion.AngleAxis(openAngle, rotationAxis);
+        openRotation = fullOpen;
+        if (Mathf.Abs(standsOpen) > 20f) { openRotation = closedRotation; closedRotation = trueClosed; isOpen = true; }   // it stands open: the first E closes it
+        SetupFurniture();
 
         if (audioSource == null)
         {
@@ -126,9 +138,69 @@ public class DoorController : MonoBehaviour, IInteractable
     void Update()
     {
         if (isInvalidDoorComponent) return;
+        if (held) return;                                       // somebody hides behind this door and moves it himself
         Quaternion targetRotation = isOpen ? openRotation : closedRotation;
-        ApplyRotation(Quaternion.Slerp(transform.localRotation, targetRotation, Time.deltaTime * (Time.time < smoothBoostUntil ? smoothSpeed * 4f : smoothSpeed)));
+        if (isOpen && Draught != 0f) targetRotation = Quaternion.RotateTowards(openRotation, closedRotation, Draught);
+        if (Quaternion.Angle(transform.localRotation, targetRotation) > 0.05f)
+        {
+            ApplyRotation(Quaternion.Slerp(transform.localRotation, targetRotation, Time.deltaTime * (Time.time < smoothBoostUntil ? smoothSpeed * 4f : smoothSpeed)));
+            if (Quaternion.Angle(transform.localRotation, targetRotation) <= 0.05f) ApplyRotation(targetRotation);
+        }
+        if (leaf != null) SolidWhenStill(Quaternion.Angle(transform.localRotation, targetRotation) < 6f);
         if (safeContents != null) UpdateSafeContents();
+    }
+
+    // ------------------------------------------------------------------ doors of lockers, fridges, cupboards
+    private Quaternion trueClosed, fullOpen;
+    private MeshCollider leaf;
+    private AudioClip furnitureOpen, furnitureShut;
+    private bool held;
+
+    /// <summary>Metal sounds like metal, and a leaf that swings out does not push or block the player on its way.</summary>
+    private void SetupFurniture()
+    {
+        string n = name;
+        string kind = n.StartsWith("Case_Door") ? "Locker" : n.StartsWith("Fridge_Door") ? "Fridge" : n.StartsWith("MedRackDoor") || n.StartsWith("MirrorShelf_Door") ? "Cabinet" : n.StartsWith("Cupboard_Door") ? "Cupboard" : null;
+        if (kind == null) return;
+        furnitureOpen = Resources.Load<AudioClip>("Life/TLC_Life_" + kind + "_Open_01");
+        furnitureShut = Resources.Load<AudioClip>("Life/TLC_Life_" + kind + "_Shut_01");
+        if (kind == "Cupboard") furnitureOpen = Resources.Load<AudioClip>("Life/TLC_Life_Wood_Creak_01");
+        if (audioSource != null) { audioSource.rolloffMode = AudioRolloffMode.Linear; audioSource.minDistance = 0.8f; audioSource.maxDistance = 16f; }
+        leaf = GetComponent<MeshCollider>();
+    }
+
+    private void SolidWhenStill(bool still) { if (leaf.enabled != still) leaf.enabled = still; }
+
+    /// <summary>Hiding: the leaf is moved by hand, 0 = shut, 1 = wide open. Let() gives it back.</summary>
+    public void Hold(float open01)
+    {
+        held = true;
+        if (leaf != null) SolidWhenStill(false);
+        ApplyRotation(Quaternion.Slerp(trueClosed, fullOpen, open01));
+    }
+
+    public void Let(bool open)
+    {
+        held = false; isOpen = open;
+        closedRotation = trueClosed; openRotation = fullOpen;
+    }
+
+    public void FurnitureSound(bool open, float volume = 0.8f)
+    {
+        AudioClip c = open ? furnitureOpen : furnitureShut;
+        if (c != null && audioSource != null) { audioSource.pitch = Random.Range(0.94f, 1.05f); audioSource.PlayOneShot(c, volume); }
+    }
+
+    /// <summary>The clown rips the door of a locker open.</summary>
+    public void RipOpen()
+    {
+        if (isLocked || isTrapLocked) return;
+        closedRotation = trueClosed; openRotation = fullOpen;
+        held = false; isOpen = true;
+        smoothBoostUntil = Time.time + 0.6f;
+        FurnitureSound(true, 1f);
+        AudioClip c = Resources.Load<AudioClip>(Random.value < 0.5f ? "HorrorAudio/TLC_DoorPound_01" : "HorrorAudio/TLC_DoorPound_02");
+        if (c != null && audioSource != null) audioSource.PlayOneShot(c, 0.9f);
     }
 
     // ------------------------------------------------------------------ things inside a CLOSED safe can not be reached
@@ -202,13 +274,50 @@ public class DoorController : MonoBehaviour, IInteractable
     private bool useHinge;
     private Vector3 hingeLocal;   // hinge point in the door's own space
 
+    /// <summary>A door one walks through - not the door of a locker, a fridge or a safe.</summary>
+    public bool IsRoomDoor => !isInvalidDoorComponent && !useHinge && leaf == null && GetComponent<Collider>() != null && GetComponent<Collider>().bounds.size.y > 1.7f;
+
+    /// <summary>Somebody hits the closed door from the other side: it jumps in its frame and falls back.</summary>
+    public void Rattle(float degrees)
+    {
+        if (isOpen || useHinge || Quaternion.Angle(transform.localRotation, closedRotation) > 3f) return;
+        transform.Rotate(Vector3.up, degrees, Space.World);
+        if (pairHinge) ApplyRotation(transform.localRotation);
+        smoothBoostUntil = Time.time + 0.3f;
+    }
+
     private void ApplyRotation(Quaternion localRot)
     {
         transform.localRotation = localRot;
-        if (!useHinge) return;
+        if (!useHinge && !pairHinge) return;
         Vector3 hingeParent = closedLocalPos + closedRotation * Vector3.Scale(hingeLocal, transform.localScale);
         transform.localPosition = hingeParent + (localRot * Quaternion.Inverse(closedRotation)) * (closedLocalPos - hingeParent);
     }
+
+    /// <summary>
+    /// BUG FIX: both leaves of some double doors have their pivot in the middle, where they meet - they turned around their handles.
+    /// Such a leaf now hangs on its outer edge, and swings to the same side as before.
+    /// </summary>
+    private bool pairHinge;
+    private void SetupPairHinge()
+    {
+        if (useHinge || transform.parent == null) return;
+        bool shared = false;
+        foreach (Transform t in transform.parent)
+            if (t != transform && t.GetComponent<DoorController>() != null && (t.position - transform.position).sqrMagnitude < 0.04f) shared = true;
+        MeshFilter mf = GetComponent<MeshFilter>();
+        if (!shared || mf == null || mf.sharedMesh == null) return;
+        Bounds b = mf.sharedMesh.bounds;
+        int across = b.size.x > b.size.z ? 0 : 2;
+        if (b.size[across] < 0.5f || Mathf.Abs(b.center[across]) < b.size[across] * 0.35f) return;      // (not a leaf that begins at the pivot)
+        hingeLocal = Vector3.zero;
+        hingeLocal[across] = b.center[across] + Mathf.Sign(b.center[across]) * b.size[across] * 0.5f;
+        openAngle = -openAngle;
+        pairHinge = true;
+    }
+
+    /// <summary>Where this leaf hangs (world).</summary>
+    public Vector3 Hinge => pairHinge ? transform.TransformPoint(hingeLocal) : transform.position;
 
     private void SetupSafeHinge()
     {
@@ -264,11 +373,15 @@ public class DoorController : MonoBehaviour, IInteractable
         if (isLocked)
         {
             // Puzzle wale darwazon ke liye "Needs ." na likha aaye
-            if (string.IsNullOrEmpty(requiredKey)) return "Door is Locked.";
-            return "Door is Locked. Needs " + requiredKey + ".";
+            if (string.IsNullOrEmpty(requiredKey)) return "Locked";
+            if (GameProgress.InHand(requiredKey)) return "Press E to unlock with the " + GameProgress.Nice(requiredKey);
+            string rk = requiredKey.ToLowerInvariant();
+            if (rk.Contains("power")) return "Locked - there is no power";
+            if (rk.Contains("code")) return "Locked - it needs the code";
+            return "Locked - it needs the " + GameProgress.Nice(requiredKey);
         }
         
-        return isOpen ? "Press E to Close Door" : "Press E to Open Door";
+        return isOpen ? "Press E to close" : "Press E to open";
     }
 
     public void Interact(PlayerStats playerStats)
@@ -354,6 +467,13 @@ public class DoorController : MonoBehaviour, IInteractable
     {
         isOpen = !isOpen;
         if (isOpen) MarkDiscovered();   // only the player calls ToggleDoor
+        if (leaf != null || furnitureOpen != null)
+        {
+            closedRotation = trueClosed; openRotation = fullOpen;
+            FurnitureSound(isOpen, 0.7f);
+            if (isOpen) { if (onDoorOpen != null) onDoorOpen.Invoke(); PlayerOpened?.Invoke(this); }
+            return;
+        }
 
         // Play sound and trigger events
         if (isOpen)
@@ -374,7 +494,10 @@ public class DoorController : MonoBehaviour, IInteractable
     }
     
     public bool IsOpen => isOpen;
+    /// <summary>The wind moves an open door by so many degrees (AsylumMotion).</summary>
+    [System.NonSerialized] public float Draught;
     public bool IsLocked => isLocked;
+    public bool IsTrapLocked => isTrapLocked;
 
     // ------------------------------------------------------------------ rooms the player has not discovered yet
     // The clown may NOT walk into a room the player has never opened: a NavMeshObstacle blocks the doorway for his
@@ -411,10 +534,17 @@ public class DoorController : MonoBehaviour, IInteractable
     }
 
     /// <summary>The clown pushes an (unlocked) closed door open when he walks through it.</summary>
-    public void OpenByEnemy()
+    public void OpenByEnemy(bool kick = false)
     {
         if (isOpen || isLocked || isTrapLocked || !PlayerDiscovered) return;
         isOpen = true;
+        if (kick)
+        {
+            // he does not open it, he breaks through it
+            smoothBoostUntil = Time.time + 0.5f;
+            AudioClip c = Resources.Load<AudioClip>(Random.value < 0.5f ? "HorrorAudio/TLC_DoorKick_01" : "HorrorAudio/TLC_DoorKick_02");
+            if (c != null) { AudioSource.PlayClipAtPoint(c, transform.position + Vector3.up, 1f); return; }
+        }
         if (audioSource != null && openSound != null) audioSource.PlayOneShot(openSound);
     }
     public string RequiredKey => requiredKey;

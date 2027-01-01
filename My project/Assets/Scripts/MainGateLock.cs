@@ -101,10 +101,10 @@ public class MainGateLock : MonoBehaviour, IInteractable
     public string GetInteractPrompt()
     {
         if (escaping) return "";
-        if (IsUnlocked) return "";
+        if (IsUnlocked) return "Press E to open the gate";
         if (!KeyInserted && HoldingKey(FindAnyObjectByType<PlayerStats>())) return "Press E to put the " + requiredKey + " in the gate";
         if (!CodeEntered && KeyInserted) return "Press E to enter the gate code (8 digits)   " + CodeHint();
-        if (!CodeEntered) return "MAIN GATE - locked. Press E for the code keypad.  Key: " + (KeyInserted ? "in" : "missing") + "   " + CodeHint();
+        if (!CodeEntered) return "Press E to enter the gate code (8 digits)   " + CodeHint();
         return "MAIN GATE - needs the " + requiredKey;
     }
 

@@ -122,7 +122,11 @@ public static class SaveSlots
 
         IntroState.skipIntro = true;
         EnemyRestore.RestoreOnNextLoad = true; // FR_40: put the enemy back where he was
-        if (SaveManager.instance != null) SaveManager.instance.LoadGame();
+        if (SaveManager.instance != null)
+        {
+            SaveManager.instance.LoadGame();
+            if (!SaveManager.instance.HasPlayerPosition) IntroState.skipIntro = false;      // saved before he woke up: the film starts again
+        }
 
         Time.timeScale = 1f;
         AudioListener.pause = false;

@@ -72,6 +72,8 @@ public class KeyItem : MonoBehaviour, IInteractable
         bc.center = center; bc.size = size;
     }
 
+    public static string TookFlag(string key) => "Took_" + (key ?? "").ToLowerInvariant();
+
     public string GetKeyName()
     {
         return keyName;
@@ -79,7 +81,7 @@ public class KeyItem : MonoBehaviour, IInteractable
 
     public string GetInteractPrompt()
     {
-        return promptMessage;
+        return string.IsNullOrEmpty(keyName) ? promptMessage : "Press E to take the " + GameProgress.Nice(keyName);
     }
 
     public void Interact(PlayerStats playerStats)
@@ -93,6 +95,7 @@ public class KeyItem : MonoBehaviour, IInteractable
             // Trigger custom events only the FIRST time (not every time the key is dropped and picked up again)
             // BUG FIX: remembered in the save, so dropping it / dying and picking it up again never replays the event (ambush etc.)
             SaveManager sm = SaveManager.instance;
+            if (sm != null) sm.SetFlag(TookFlag(keyName));      // the story remembers it, even when the key is used up long before its step
             string evtFlag = "KeyEvent_" + (sm != null ? sm.GetItemId(gameObject) : name);
             if (!hasFiredPickupEvent && (sm == null || !sm.HasFlag(evtFlag)))
             {
@@ -102,7 +105,8 @@ public class KeyItem : MonoBehaviour, IInteractable
             }
 
             // Show notification on screen
-            InteractionRaycast.Notify(playerStats, "Picked up: " + keyName);
+            InteractionRaycast.Notify(playerStats, GameProgress.Nice(keyName));
+            JokerCards.Taken(keyName);          // his card is tied to it
 
             // Wake up enemy if this key triggers the nightmare phase
             if (wakesUpEnemy || keyName == "Staff Key")

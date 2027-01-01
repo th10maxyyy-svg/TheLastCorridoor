@@ -43,11 +43,18 @@ public class BodyBag : MonoBehaviour, IInteractable
             Collider c = GetComponent<Collider>(); if (c != null) c.enabled = false;
             Vector3 a = SquashAxis(); transform.localScale = Vector3.Scale(transform.localScale, SquashScale(a, 1f));
         }
+        else if (containsFuses && SaveManager.instance != null && SaveManager.instance.HasFlag(saveFlag))
+        {
+            isOpened = true;            // the bag with the fuse stays open too (a fuse that was taken removes itself)
+            MeshRenderer m = GetComponent<MeshRenderer>(); if (m != null) m.enabled = false;
+            Collider c = GetComponent<Collider>(); if (c != null) c.enabled = false;
+            if (fusesItem != null) fusesItem.SetActive(true);
+        }
     }
 
     public string GetInteractPrompt()
     {
-        return isOpened ? "" : "Press E to Unzip Body Bag";
+        return isOpened ? "" : "Press E to tear the bag open";
     }
 
     public void Interact(PlayerStats playerStats)
@@ -62,12 +69,13 @@ public class BodyBag : MonoBehaviour, IInteractable
         if (containsFuses)
         {
             // unchanged: the bag disappears and reveals the fuse
+            if (SaveManager.instance != null) SaveManager.instance.SetFlag(saveFlag);
             MeshRenderer bagMesh = GetComponent<MeshRenderer>();
             if (bagMesh != null) bagMesh.enabled = false;
             Collider bagCollider = GetComponent<Collider>();
             if (bagCollider != null) bagCollider.enabled = false;
             if (fusesItem != null) fusesItem.SetActive(true);
-            InteractionRaycast.Notify(playerStats, "You found the Fuses!");
+            InteractionRaycast.Notify(playerStats, "A fuse. Who hides a fuse in a body bag?");
         }
         else if (containsJumpscare)
         {
@@ -175,7 +183,7 @@ public class BodyBag : MonoBehaviour, IInteractable
     private void HitPlayer(PlayerStats player, Camera cam, Vector3 at)
     {
         Play(sHit, cam != null ? cam.transform.position : at, 1f, 0f);
-        if (player != null) player.TakeDamage(scareDamage);
+        if (player != null) player.TakeDamage(scareDamage, DamageKind.Scare);
         if (cam != null) StartCoroutine(CameraJolt(cam.transform));
         if (player != null) StartCoroutine(Stagger(player));
     }

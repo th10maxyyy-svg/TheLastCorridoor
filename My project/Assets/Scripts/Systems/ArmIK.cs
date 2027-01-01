@@ -20,6 +20,11 @@ public class ArmIK : MonoBehaviour
     public bool useHandPose;
     public Vector3 handPosition;
     public Quaternion handRotation = Quaternion.identity;
+    [Tooltip("The arm starts here instead of at the body's shoulder (the eyes are far above the shoulders of this model, so the real arm is too short to reach into the view)")]
+    public bool useShoulder;
+    public Vector3 shoulder;
+    private Vector3 shoulderRest;
+    private bool shoulderMoved;
     /// <summary>Who is driving the arm right now (a scene, the taser...). Others leave it alone.</summary>
     public Object owner;
 
@@ -34,7 +39,13 @@ public class ArmIK : MonoBehaviour
 
     void LateUpdate()
     {
+        if (shoulderMoved && upper != null) { upper.localPosition = shoulderRest; shoulderMoved = false; }
         if (weight <= 0.001f || upper == null || lower == null || hand == null) return;
+        if (useShoulder && useHandPose)
+        {
+            shoulderRest = upper.localPosition; shoulderMoved = true;
+            upper.position = Vector3.Lerp(upper.position, shoulder, weight);
+        }
         Quaternion u0 = upper.rotation, l0 = lower.rotation, h0 = hand.rotation;
 
         // the hand rotation that makes the item point the right way (smallest turn from the animated pose)
@@ -60,7 +71,7 @@ public class ArmIK : MonoBehaviour
     }
 
     /// <summary>Analytic two-bone IK (law of cosines), elbow bending towards the pole.</summary>
-    private static void Solve(Transform A, Transform B, Transform C, Vector3 t, Vector3 pole)
+    public static void Solve(Transform A, Transform B, Transform C, Vector3 t, Vector3 pole)
     {
         Vector3 a = A.position, b = B.position, c = C.position;
         float lab = (b - a).magnitude, lcb = (c - b).magnitude;

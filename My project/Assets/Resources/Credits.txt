@@ -1,0 +1,28 @@
+# THE LAST CORRIDOR
+
+= A GAME BY
+HOLLOWVEIN STUDIOS
+
+= THE JOKER
+Voices made with ElevenLabs
+elevenlabs.io
+
+= CHARACTER AND MOVEMENT
+Adobe Mixamo
+
+= THE ASYLUM
+Karlheinz Asylum by Lukas Bobor
+
+= SOUND
+Pixabay
+biww   ·   dragon-studio   ·   freesound_community   ·   oliper18
+
+= LETTERS
+Oswald - SIL Open Font License
+
+= MADE WITH
+Unity 6   ·   Universal Render Pipeline
+
+
+~ Thank you for playing.
+~ He is still counting.

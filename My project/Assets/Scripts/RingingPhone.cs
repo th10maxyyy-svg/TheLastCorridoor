@@ -50,7 +50,7 @@ public class RingingPhone : MonoBehaviour, IInteractable
     public string GetInteractPrompt()
     {
         if (isCallFinished) return ""; // Nothing happens after the call ends
-        return isRinging ? interactPrompt : "Listening...";
+        return isRinging ? "Press E to answer the phone" : "";
     }
 
     public void Interact(PlayerStats player)
@@ -90,6 +90,15 @@ public class RingingPhone : MonoBehaviour, IInteractable
         
         // Trigger whatever horror event or puzzle completion (like opening the drawer)
         onCallEnded?.Invoke();
+
+        // the key lies under one of the beds: he hears it fall there, so he knows where to look
+        foreach (KeyItem k in FindObjectsByType<KeyItem>())
+            if (k.GetKeyName().ToLower() == "dining room key" && !k.transform.IsChildOf(Camera.main != null ? Camera.main.transform.root : transform))
+            {
+                AudioSource.PlayClipAtPoint(ProcAudio.Keys, k.transform.position + Vector3.up * 0.1f, 1f);
+                InteractionRaycast.Notify(FindAnyObjectByType<PlayerStats>(), "Something small fell under one of the beds...", 5f);
+                break;
+            }
 
         // HIDDEN LORE: the voicemail is written into the journal (FR_64)
         GameProgress.LoreFound(this, null);

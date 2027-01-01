@@ -10,16 +10,24 @@ using UnityEngine;
 ///   Office (ground)  - someone is singing inside the room
 ///   Women's Toilets  - a breath right behind his neck
 ///   Gatehouse        - lights flicker, whispers
+///   Bathroom, Kitchen, Day Room, Surgery, Morgue - the lights flicker and his voice says something behind him (see Words)
 /// Each scare happens once per game (saved), never while the clown is chasing or close, and at most one every 75 s.
 /// Created automatically in the game level by GameUI.
 /// </summary>
 public class ScareDirector : MonoBehaviour
 {
-    private enum Kind { DoorSlam, LightsOut, FarLaugh, Singing, Breath, Flicker }
+    private enum Kind { DoorSlam, LightsOut, FarLaugh, Singing, Breath, Flicker, Voice }
     private static readonly Dictionary<string, Kind> ByRoom = new Dictionary<string, Kind>
     {
         { "Stock Room", Kind.DoorSlam }, { "Men's Toilets", Kind.LightsOut }, { "Exam Room", Kind.FarLaugh },
         { "Office", Kind.Singing }, { "Women's Toilets", Kind.Breath }, { "Gatehouse", Kind.Flicker },
+        { "Bathroom", Kind.Voice }, { "Kitchen", Kind.Voice }, { "Day Room", Kind.Voice }, { "Surgery", Kind.Voice }, { "Morgue", Kind.Voice },
+    };
+
+    /// <summary>His own words, made for the room - from somewhere in the dark, while he is far away.</summary>
+    private static readonly Dictionary<string, string> Words = new Dictionary<string, string>
+    {
+        { "Bathroom", "Joker_Search_02" }, { "Kitchen", "Joker_Eat_02" }, { "Day Room", "Joker_Stroll_02" }, { "Surgery", "Joker_Stroll_05" }, { "Morgue", "Joker_Kill_02" },
     };
 
     private float lastScare = -999f;
@@ -49,8 +57,8 @@ public class ScareDirector : MonoBehaviour
         if (sm != null && sm.HasFlag(flag)) return;
         if (Time.time - lastScare < 75f) return;
         if (player == null) player = FindAnyObjectByType<PlayerController>();
-        if (enemy == null) enemy = FindAnyObjectByType<EnemyAI>();
-        if (player == null || player.isCinematicPlaying) return;
+        if (enemy == null) enemy = FindAnyObjectByType<EnemyAI>(FindObjectsInactive.Include);
+        if (player == null || player.isCinematicPlaying || player.InShow) return;
         if (enemy != null && enemy.isActiveAndEnabled &&
             (enemy.State == EnemyAI.AIState.Chase || Vector3.Distance(enemy.transform.position, player.transform.position) < 10f)) return;
 
@@ -89,15 +97,32 @@ public class ScareDirector : MonoBehaviour
                 yield return Lights(p.position, 10f, 2.2f, true);
                 break;
             case Kind.FarLaugh:
-                PlayAt(laugh, p.position - p.forward * 14f, 1f, 0.95f, 25f);
+                PlayAt(His("Joker_Laugh_02", laugh), p.position - p.forward * 14f, 1f, 0.95f, 26f);
                 break;
             case Kind.Singing:
-                PlayAt(singing, p.position + p.forward * 4f, 0.8f, 1f, 14f);
+                PlayAt(His("Joker_Dance_01b", singing), p.position + p.forward * 4f, 0.85f, 1f, 16f);
                 break;
+            case Kind.Voice:
+            {
+                AudioClip c = Words.TryGetValue(opened.RoomName, out string said) ? His(said, null) : null;
+                if (c == null) break;
+                yield return Lights(p.position, 9f, 0.7f, true);
+                PlayAt(c, p.position - p.forward * 4.5f + Vector3.up * 1.2f, 0.95f, 1f, 18f);
+                Subtitles.ForClip(c);
+                break;
+            }
             case Kind.Breath:
                 PlayAt(breath, p.position - p.forward * 0.6f + Vector3.up * 0.2f, 1f, 1f, 5f);
                 break;
         }
+    }
+
+    /// <summary>One of his own recordings (or another sound if it is missing).</summary>
+    private AudioClip His(string clip, AudioClip other)
+    {
+        JokerVoice v = enemy != null ? enemy.GetComponent<JokerVoice>() : null;
+        AudioClip c = v != null ? v.Named(clip) : null;
+        return c != null ? c : other;
     }
 
     // lights around the player go out (or flicker), then come back exactly as they were

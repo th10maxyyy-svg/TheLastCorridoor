@@ -1,5 +1,4 @@
 #if UNITY_EDITOR
-using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.Events;
 using UnityEditor.SceneManagement;
@@ -9,286 +8,162 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>
-/// Builds the main menu's bottom bar (RESUME / START / LOAD GAME / ACHIEVEMENTS / OPTIONS / QUIT) as normal UI objects in the
-/// "main menue" SCENE - visible in the Hierarchy, Scene view and Game view, not only while playing. Also adds the dark floor fog,
-/// embers, corner brackets and the footer text. Everything is a child of MainMenu_Screen, so it fades in with the intro cinematic.
-/// Runs automatically once when the scene is open (it saves the scene when it changes something).
-/// Manual: menu  The Last Corridor > Rebuild Main Menu Bar  (removes the old bar and builds it again).
+/// The interface of the main menu as normal UI objects ("Menu UI" canvas): the title with the open door, PRESS ANY KEY, the list
+/// (RESUME / START GAME / LOAD GAME / ACHIEVEMENTS / OPTIONS / QUIT), one line about the chosen entry and the question before a new game.
+/// Called by The Last Corridor > Setup Main Menu > 2; alone: > 3 Rebuild only the interface.
 /// </summary>
-[InitializeOnLoad]
 public static class MainMenuSetup
 {
-    private const string SceneName = "main menue";
-    private const string SpriteFolder = "Assets/Resources/MenuButtons/";
-    private const string BarName = "MenuBar";
-    private const string FooterText = "A / D  -  SELECT        ·        ENTER  -  CONFIRM        ·        HOLLOWVEIN STUDIOS";
-    private static readonly string[] Extras = { "Menu_Scrim", "Menu_Embers", "Menu_Corners", "Menu_Footer" };
-    private static readonly string[] Names = { "resume", "start", "load_game", "achievements", "options", "quit" };
+    private const string Art = "Assets/Art/Menu/";
+    private static Font font;
 
-    static MainMenuSetup()
-    {
-        EditorApplication.delayCall += TryAuto;
-        EditorSceneManager.sceneOpened += (scene, mode) => EditorApplication.delayCall += TryAuto;
-    }
-
-    private static void TryAuto()
-    {
-        if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating) return;
-        Scene scene = SceneManager.GetActiveScene();
-        if (!scene.IsValid() || scene.name != SceneName) return;
-        Build(scene, false, false);
-    }
-
-    [MenuItem("The Last Corridor/Rebuild Main Menu Bar")]
+    [MenuItem("The Last Corridor/Setup Main Menu/3 Rebuild only the interface")]
     private static void Manual()
     {
-        Scene scene = SceneManager.GetActiveScene();
-        if (scene.name != SceneName) { Debug.LogWarning("MainMenuSetup: open the '" + SceneName + "' scene first."); return; }
-        Build(scene, true, true);
+        MenuShow show = Object.FindAnyObjectByType<MenuShow>(FindObjectsInactive.Include);
+        if (show == null) { Debug.LogWarning("Open the scene 'main menue' first (and run step 2 once)."); return; }
+        Scene s = SceneManager.GetActiveScene();
+        Debug.Log(Build(s, show));
+        EditorSceneManager.MarkSceneDirty(s); EditorSceneManager.SaveScene(s);
     }
 
-    private static Sprite LoadSprite(string file)
+    private static Sprite Pic(string file)
     {
-        string path = SpriteFolder + file;
-        TextureImporter importer = AssetImporter.GetAtPath(path) as TextureImporter;
-        if (importer == null) return null;
-        if (importer.textureType != TextureImporterType.Sprite || importer.mipmapEnabled)
+        string path = Art + file + ".png";
+        TextureImporter t = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (t != null && (t.textureType != TextureImporterType.Sprite || t.mipmapEnabled != (file.StartsWith("Title"))))
         {
-            importer.textureType = TextureImporterType.Sprite;
-            importer.spriteImportMode = SpriteImportMode.Single;
-            importer.mipmapEnabled = false;
-            importer.alphaIsTransparency = true;
-            importer.textureCompression = TextureImporterCompression.Uncompressed;
-            importer.filterMode = FilterMode.Bilinear;
-            importer.SaveAndReimport();
+            t.textureType = TextureImporterType.Sprite; t.spriteImportMode = SpriteImportMode.Single; t.alphaIsTransparency = true;
+            t.mipmapEnabled = file.StartsWith("Title");           // (the title is drawn at half size)
+            t.textureCompression = TextureImporterCompression.CompressedHQ; t.filterMode = FilterMode.Trilinear; t.wrapMode = TextureWrapMode.Clamp;
+            t.SaveAndReimport();
         }
         return AssetDatabase.LoadAssetAtPath<Sprite>(path);
     }
 
-    private static Transform FindButton(Transform parent, string name)
+    private static RectTransform Box(Transform parent, string name, Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size)
     {
-        Transform t = parent.Find(name);
-        if (t == null) t = parent.Find(BarName + "/" + name);
+        GameObject g = new GameObject(name, typeof(RectTransform)); g.layer = 5;
+        RectTransform r = (RectTransform)g.transform;
+        r.SetParent(parent, false); r.anchorMin = r.anchorMax = anchor; r.pivot = pivot; r.anchoredPosition = pos; r.sizeDelta = size;
+        return r;
+    }
+
+    private static RectTransform Full(Transform parent, string name)
+    {
+        RectTransform r = Box(parent, name, Vector2.zero, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+        r.anchorMax = Vector2.one; r.offsetMin = r.offsetMax = Vector2.zero;
+        return r;
+    }
+
+    private static Image Img(RectTransform r, Sprite s, Color c, bool ray = false)
+    {
+        Image i = r.gameObject.AddComponent<Image>(); i.sprite = s; i.color = c; i.raycastTarget = ray;
+        return i;
+    }
+
+    private static Text Txt(RectTransform r, string s, int size, Color c, TextAnchor a)
+    {
+        Text t = r.gameObject.AddComponent<Text>(); t.font = font; t.text = s; t.fontSize = size; t.color = c; t.alignment = a; t.raycastTarget = false;
+        t.horizontalOverflow = HorizontalWrapMode.Overflow; t.verticalOverflow = VerticalWrapMode.Overflow;
+        Shadow sh = r.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0f, 0f, 0f, 0.75f); sh.effectDistance = new Vector2(1.5f, -2f);
         return t;
     }
 
-    private static RectTransform NewRect(string name, Transform parent)
+    private static CanvasGroup Group(RectTransform r) => r.gameObject.AddComponent<CanvasGroup>();
+
+    private static Button TextButton(Transform parent, string name, string label, Vector2 pos, Vector2 size, int fontSize, out Text text)
     {
-        GameObject go = new GameObject(name, typeof(RectTransform));
-        Undo.RegisterCreatedObjectUndo(go, "Create " + name);
-        go.layer = parent.gameObject.layer;
-        go.transform.SetParent(parent, false);
-        return (RectTransform)go.transform;
+        RectTransform r = Box(parent, name, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), pos, size);
+        Image hit = Img(r, null, new Color(0f, 0f, 0f, 0.35f), true);
+        Button b = r.gameObject.AddComponent<Button>(); b.targetGraphic = hit;
+        ColorBlock c = b.colors; c.normalColor = Color.white; c.highlightedColor = new Color(2.2f, 0.5f, 0.4f, 2.4f); c.pressedColor = c.highlightedColor; c.selectedColor = Color.white; c.fadeDuration = 0.12f; b.colors = c;
+        text = Txt(Full(r, "Label"), label, fontSize, new Color(0.93f, 0.9f, 0.85f), TextAnchor.MiddleCenter);
+        return b;
     }
 
-    private static Image NewImage(string name, Transform parent, Sprite sprite, Color color)
+    public static string Build(Scene scene, MenuShow show)
     {
-        RectTransform rt = NewRect(name, parent);
-        Image img = rt.gameObject.AddComponent<Image>();
-        img.sprite = sprite;
-        img.color = color;
-        img.raycastTarget = false;
-        return img;
-    }
+        MainMenuManager m = Object.FindAnyObjectByType<MainMenuManager>(FindObjectsInactive.Include);
+        if (m == null) return "no MainMenuManager";
+        font = Resources.Load<Font>("Intro/Oswald");
+        foreach (GameObject g in scene.GetRootGameObjects()) if (g.name == "Menu UI") Object.DestroyImmediate(g);
+        GameObject cg = new GameObject("Menu UI", typeof(RectTransform)); cg.layer = 5;
+        Canvas canvas = cg.AddComponent<Canvas>(); canvas.renderMode = RenderMode.ScreenSpaceOverlay; canvas.sortingOrder = 5;
+        CanvasScaler cs = cg.AddComponent<CanvasScaler>(); cs.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize; cs.referenceResolution = new Vector2(1920f, 1080f); cs.matchWidthOrHeight = 1f;
+        cg.AddComponent<GraphicRaycaster>();
+        Transform root = cg.transform;
+        Color bone = new Color(0.86f, 0.82f, 0.75f);
 
-    private static bool Build(Scene scene, bool log, bool rebuild)
-    {
-        MainMenuManager mgr = Object.FindFirstObjectByType<MainMenuManager>(FindObjectsInactive.Include);
-        if (mgr == null || mgr.mainMenuScreen == null) return false;
-        Transform parent = mgr.mainMenuScreen.transform;
+        // ------ title
+        RectTransform title = Full(root, "Title"); show.title = Group(title);
+        RectTransform shade = Box(title, "Shade", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(1250f, 0f)); shade.anchorMin = Vector2.zero; shade.anchorMax = new Vector2(0f, 1f); shade.sizeDelta = new Vector2(1250f, 0f);
+        Img(shade, Pic("Menu_Shade"), new Color(1f, 1f, 1f, 0.92f));
+        Vector2 size = new Vector2(730f, 253f), at = new Vector2(70f, -62f), tl = new Vector2(0f, 1f);
+        show.titleGlow = Img(Box(title, "Glow", tl, tl, at, size), Pic("Title_Glow"), Color.white);
+        Img(Box(title, "Letters", tl, tl, at, size), Pic("Title_Letters"), Color.white);
+        show.titleDoor = Img(Box(title, "Door", tl, tl, at, size), Pic("Title_Door"), Color.white);
 
-        // keep the footer text up to date (studio name) without rebuilding the bar
-        Transform footerOld = parent.Find("Menu_Footer");
-        if (footerOld != null)
+        // ------ press any key
+        RectTransform press = Full(root, "Press Any Key"); show.pressKey = Group(press);
+        Txt(Box(press, "Text", new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(118f, 120f), new Vector2(700f, 44f)), "PRESS  ANY  KEY", 30, bone, TextAnchor.LowerLeft).gameObject.AddComponent<MenuBreath>();
+
+        // ------ the list
+        RectTransform menu = Full(root, "Menu"); show.menu = Group(menu);
+        (string id, string label, string about, UnityAction act)[] list =
         {
-            Text ft = footerOld.GetComponent<Text>();
-            if (ft != null && ft.text != FooterText)
-            {
-                Undo.RecordObject(ft, "Menu footer text");
-                ft.text = FooterText;
-                EditorUtility.SetDirty(ft);
-                EditorSceneManager.MarkSceneDirty(scene);
-                EditorSceneManager.SaveScene(scene);
-            }
-        }
-
-        // MainMenu_Screen was a 100x100 box in the middle of the canvas, so "bottom" meant the middle of the screen.
-        // Make it fill the canvas (children are centre-anchored, so their positions do not change).
-        RectTransform prt = parent as RectTransform;
-        bool needStretch = prt != null && (prt.anchorMin != Vector2.zero || prt.anchorMax != Vector2.one);
-        if (parent.Find(BarName) != null && !rebuild && !needStretch) return false;   // already built
-        if (needStretch)
+            ("resume", "RESUME", "There is no saved game yet.", m.ResumeGame),
+            ("start", "START GAME", "A new night in the asylum.", m.StartGame),
+            ("load_game", "LOAD GAME", "Go back to one of your saved nights.", m.OpenLoadGame),
+            ("achievements", "ACHIEVEMENTS", "", m.OpenAchievements),
+            ("options", "OPTIONS", "Picture, sound and controls.", m.OpenOptions),
+            ("credits", "CREDITS", "The people who woke him up.", m.OpenCredits),
+            ("quit", "QUIT", "He does not like it when somebody leaves.", m.QuitGame),
+        };
+        const float line = 64f, bottom = 168f;
+        RectTransform bar = Box(menu, "MenuBar", Vector2.zero, Vector2.zero, new Vector2(118f, bottom), new Vector2(560f, line * list.Length));
+        MenuBarController ctrl = bar.gameObject.AddComponent<MenuBarController>(); ctrl.fadeGroup = show.menu; ctrl.items.Clear();
+        for (int i = 0; i < list.Length; i++)
         {
-            Undo.RecordObject(prt, "Stretch MainMenu_Screen");
-            prt.anchorMin = Vector2.zero; prt.anchorMax = Vector2.one;
-            prt.offsetMin = Vector2.zero; prt.offsetMax = Vector2.zero;
-            prt.localScale = Vector3.one;
+            RectTransform r = Box(bar, list[i].id, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -line * i), new Vector2(520f, line));
+            Image hit = Img(r, null, new Color(0f, 0f, 0f, 0f), true);
+            Button b = r.gameObject.AddComponent<Button>(); b.targetGraphic = hit; b.transition = Selectable.Transition.None;
+            Navigation nav = b.navigation; nav.mode = Navigation.Mode.None; b.navigation = nav;
+            UnityEventTools.AddPersistentListener(b.onClick, list[i].act);
+            Image stroke = Img(Box(r, "Stroke", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(-6f, 0f), new Vector2(520f, 60f)), Pic("Menu_Stroke"), new Color(0.62f, 0.07f, 0.03f, 0f));
+            stroke.type = Image.Type.Filled; stroke.fillMethod = Image.FillMethod.Horizontal; stroke.fillAmount = 0f;
+            Image mark = Img(Box(r, "Mark", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(-12f, 0f), new Vector2(4f, 46f)), null, new Color(0.86f, 0.13f, 0.06f, 1f));
+            Text label = Txt(Box(r, "Label", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(4f, 0f), new Vector2(500f, line)), list[i].label, 40, bone, TextAnchor.MiddleLeft);
+            MenuBarItem item = r.gameObject.AddComponent<MenuBarItem>();
+            item.label = label; item.stroke = stroke; item.mark = mark; item.about = list[i].about; item.showsLastSave = list[i].id == "resume"; item.showsAchievements = list[i].id == "achievements";
+            ctrl.items.Add(item);
+            if (list[i].id == "resume") m.resumeButton = b;
         }
+        ctrl.hint = Txt(Box(menu, "Hint", Vector2.zero, Vector2.zero, new Vector2(122f, 106f), new Vector2(900f, 34f)), "", 22, new Color(0.78f, 0.73f, 0.66f, 0f), TextAnchor.LowerLeft);
+        Color dim = new Color(0.62f, 0.58f, 0.53f, 0.55f);
+        Txt(Box(menu, "Keys", new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-64f, 46f), new Vector2(700f, 26f)), "W  S   select        ENTER   confirm", 18, dim, TextAnchor.LowerRight);
+        Txt(Box(menu, "Studio", Vector2.zero, Vector2.zero, new Vector2(122f, 46f), new Vector2(700f, 26f)), "HOLLOWVEIN STUDIOS", 18, dim, TextAnchor.LowerLeft);
 
-        // sprites
-        Sprite[] sprites = new Sprite[Names.Length];
-        for (int i = 0; i < Names.Length; i++)
-        {
-            sprites[i] = LoadSprite("menu_" + Names[i] + ".png");
-            if (sprites[i] == null) { if (log) Debug.LogWarning("MainMenuSetup: sprite menu_" + Names[i] + ".png is not imported yet - try again in a moment."); return false; }
-        }
-        Sprite scrimSprite = LoadSprite("menu_scrim.png");
-        Sprite emberSprite = LoadSprite("menu_ember.png");
-        if (scrimSprite == null || emberSprite == null) return false;
+        // ------ the question
+        RectTransform ask = Full(root, "New Game Question");
+        Img(ask, null, new Color(0f, 0f, 0f, 0.82f), true);
+        RectTransform win = Box(ask, "Window", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(820f, 330f));
+        Img(Box(win, "Line top", new Vector2(0.5f, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(820f, 2f)), null, new Color(0.62f, 0.10f, 0.05f, 0.9f));
+        Img(Box(win, "Line bottom", new Vector2(0.5f, 0f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(820f, 2f)), null, new Color(0.62f, 0.10f, 0.05f, 0.9f));
+        Txt(Box(win, "Head", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -40f), new Vector2(780f, 60f)), "BEGIN A NEW NIGHT?", 44, new Color(0.95f, 0.92f, 0.87f), TextAnchor.MiddleCenter);
+        Txt(Box(win, "Text", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -112f), new Vector2(780f, 60f)), "Your last checkpoint will be lost. Saved slots stay.", 24, new Color(0.76f, 0.71f, 0.65f), TextAnchor.MiddleCenter);
+        Button yes = TextButton(win, "Yes", "BEGIN", new Vector2(-150f, -92f), new Vector2(240f, 62f), 28, out _), no = TextButton(win, "No", "BACK", new Vector2(150f, -92f), new Vector2(240f, 62f), 28, out _);
+        UnityEventTools.AddPersistentListener(yes.onClick, m.ConfirmNewGame); UnityEventTools.AddPersistentListener(no.onClick, m.CancelNewGame);
+        ask.gameObject.SetActive(false);
+        ctrl.question = ask.gameObject; m.newGameQuestion = ask.gameObject;
+        m.mainMenuScreen = menu.gameObject; m.settingsScreen = null;
 
-        // the gear (settings) button is gone - settings are under OPTIONS
-        Transform gear = parent.Find("settings");
-        if (gear != null) Undo.DestroyObjectImmediate(gear.gameObject);
-
-        // take the buttons out of an old bar, then remove the old bar + extras
-        Transform oldBar = parent.Find(BarName);
-        if (oldBar != null)
-        {
-            foreach (string n in Names)
-            {
-                Transform b = oldBar.Find(n);
-                if (b != null) b.SetParent(parent, false);
-            }
-            Undo.DestroyObjectImmediate(oldBar.gameObject);
-        }
-        foreach (string n in Extras)
-        {
-            Transform t = parent.Find(n);
-            if (t != null) Undo.DestroyObjectImmediate(t.gameObject);
-        }
-
-        // ---- floor fog (behind everything) ----
-        Image scrim = NewImage("Menu_Scrim", parent, scrimSprite, Color.white);
-        scrim.rectTransform.anchorMin = new Vector2(0f, 0f);
-        scrim.rectTransform.anchorMax = new Vector2(1f, 0f);
-        scrim.rectTransform.pivot = new Vector2(0.5f, 0f);
-        scrim.rectTransform.sizeDelta = new Vector2(0f, 360f);
-        scrim.rectTransform.anchoredPosition = Vector2.zero;
-        scrim.rectTransform.SetSiblingIndex(0);
-
-        // ---- the bar ----
-        RectTransform bar = NewRect(BarName, parent);
-        bar.anchorMin = bar.anchorMax = new Vector2(0.5f, 0f);
-        bar.pivot = new Vector2(0.5f, 0f);
-        bar.anchoredPosition = new Vector2(0f, 78f);
-
-        float[] heights = { 54f, 44f, 44f, 44f, 44f, 47f };   // RESUME is the featured one
-        const float gap = 60f;
-        float[] widths = new float[Names.Length];
-        float total = 0f;
-        for (int i = 0; i < Names.Length; i++)
-        {
-            widths[i] = heights[i] * sprites[i].rect.width / sprites[i].rect.height;
-            total += widths[i];
-        }
-        total += gap * (Names.Length - 1);
-        bar.sizeDelta = new Vector2(total, 90f);
-
-        MenuBarController controller = bar.gameObject.AddComponent<MenuBarController>();
-        controller.fadeGroup = Object.FindFirstObjectByType<MenuCameraSway>(FindObjectsInactive.Include) != null
-            ? Object.FindFirstObjectByType<MenuCameraSway>(FindObjectsInactive.Include).uiCanvasGroup : null;
-
-        UnityAction[] newActions = { null, null, mgr.OpenLoadGame, mgr.OpenAchievements, mgr.OpenOptions, null };
-        float x = -total * 0.5f;
-        for (int i = 0; i < Names.Length; i++)
-        {
-            Transform t = FindButton(parent, Names[i]);
-            GameObject go;
-            if (t != null) go = t.gameObject;
-            else
-            {
-                go = NewRect(Names[i], parent).gameObject;
-                Image created = go.AddComponent<Image>();
-                Button cb = go.AddComponent<Button>();
-                cb.targetGraphic = created;
-                if (newActions[i] != null) UnityEventTools.AddPersistentListener(cb.onClick, newActions[i]);
-            }
-
-            Undo.RecordObject(go, "Menu bar");
-            RectTransform rt = (RectTransform)go.transform;
-            rt.SetParent(bar, false);
-            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0f);
-            rt.pivot = new Vector2(0.5f, 0f);
-            rt.sizeDelta = new Vector2(widths[i], heights[i]);
-            rt.anchoredPosition = new Vector2(x + widths[i] * 0.5f, 0f);
-            rt.localScale = Vector3.one;
-            x += widths[i] + gap;
-
-            Image img = go.GetComponent<Image>();
-            img.sprite = sprites[i];
-            img.color = Color.white;
-            img.preserveAspect = true;
-            img.raycastTarget = true;
-            Button btn = go.GetComponent<Button>();
-            btn.transition = Selectable.Transition.None;
-            Navigation nav = btn.navigation; nav.mode = Navigation.Mode.None; btn.navigation = nav;
-            if (Names[i] == "resume") mgr.resumeButton = btn;
-
-            // glowing underline
-            Transform oldU = go.transform.Find("underline");
-            if (oldU != null) Object.DestroyImmediate(oldU.gameObject);
-            Image under = NewImage("underline", go.transform, emberSprite, new Color(0.95f, 0.38f, 0.13f, 0f));
-            under.rectTransform.anchorMin = under.rectTransform.anchorMax = new Vector2(0.5f, 0f);
-            under.rectTransform.pivot = new Vector2(0.5f, 1f);
-            under.rectTransform.sizeDelta = new Vector2(widths[i] * 1.05f, 14f);
-            under.rectTransform.anchoredPosition = new Vector2(0f, -6f);
-
-            MenuBarItem item = go.GetComponent<MenuBarItem>();
-            if (item == null) item = go.AddComponent<MenuBarItem>();
-            item.icon = img;
-            item.underline = under;
-            item.featured = Names[i] == "resume";
-            controller.items.Add(item);
-        }
-
-        // ---- embers ----
-        RectTransform embers = NewRect("Menu_Embers", parent);
-        embers.anchorMin = Vector2.zero; embers.anchorMax = Vector2.one; embers.offsetMin = embers.offsetMax = Vector2.zero;
-        for (int i = 0; i < 12; i++)
-        {
-            Image e = NewImage("ember_" + (i + 1), embers, emberSprite, new Color(1f, 1f, 1f, 0f));
-            e.rectTransform.anchorMin = e.rectTransform.anchorMax = Vector2.zero;
-            e.rectTransform.pivot = new Vector2(0.5f, 0.5f);
-        }
-        embers.gameObject.AddComponent<MenuEmbers>();
-
-        // ---- corner brackets ----
-        RectTransform corners = NewRect("Menu_Corners", parent);
-        corners.anchorMin = Vector2.zero; corners.anchorMax = Vector2.one; corners.offsetMin = corners.offsetMax = Vector2.zero;
-        Color cc = new Color(0.48f, 0.23f, 0.125f, 1f);
-        for (int c = 0; c < 4; c++)
-        {
-            bool right = (c & 1) == 1, top = (c & 2) == 2;
-            Vector2 a = new Vector2(right ? 1f : 0f, top ? 1f : 0f);
-            float px = right ? -28f : 28f, py = top ? -28f : 28f;
-            RectTransform corner = NewRect("corner_" + (top ? "T" : "B") + (right ? "R" : "L"), corners);
-            corner.anchorMin = corner.anchorMax = a; corner.pivot = a;
-            corner.sizeDelta = new Vector2(34f, 34f); corner.anchoredPosition = new Vector2(px, py);
-            Image h = NewImage("h", corner, null, cc);
-            h.rectTransform.anchorMin = h.rectTransform.anchorMax = h.rectTransform.pivot = a;
-            h.rectTransform.sizeDelta = new Vector2(34f, 2f); h.rectTransform.anchoredPosition = Vector2.zero;
-            Image v = NewImage("v", corner, null, cc);
-            v.rectTransform.anchorMin = v.rectTransform.anchorMax = v.rectTransform.pivot = a;
-            v.rectTransform.sizeDelta = new Vector2(2f, 34f); v.rectTransform.anchoredPosition = Vector2.zero;
-        }
-
-        // ---- footer ----
-        RectTransform footer = NewRect("Menu_Footer", parent);
-        footer.anchorMin = new Vector2(0f, 0f); footer.anchorMax = new Vector2(1f, 0f); footer.pivot = new Vector2(0.5f, 0f);
-        footer.sizeDelta = new Vector2(0f, 24f); footer.anchoredPosition = new Vector2(0f, 30f);
-        Text txt = footer.gameObject.AddComponent<Text>();
-        txt.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        txt.fontSize = 13;
-        txt.alignment = TextAnchor.MiddleCenter;
-        txt.color = new Color(0.55f, 0.48f, 0.41f, 1f);
-        txt.raycastTarget = false;
-        txt.text = FooterText;
-
-        // the logo stays above everything else in order; bar/extras are drawn over the scrim
-        EditorSceneManager.MarkSceneDirty(scene);
-        EditorSceneManager.SaveScene(scene);
-        Debug.Log("MainMenuSetup: bottom menu bar built in the scene (RESUME / START / LOAD GAME / ACHIEVEMENTS / OPTIONS / QUIT). Scene saved.");
-        return true;
+        // ------ curtain over everything
+        RectTransform cur = Full(root, "Curtain");
+        show.curtain = Img(cur, null, Color.black);
+        show.curtain.enabled = false;
+        EditorUtility.SetDirty(m); EditorUtility.SetDirty(show);
+        return "interface ready, font=" + (font != null) + " pictures=" + (Pic("Title_Letters") != null);
     }
 }
 #endif

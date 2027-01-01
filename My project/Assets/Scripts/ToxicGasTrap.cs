@@ -168,6 +168,7 @@ public class ToxicGasTrap : MonoBehaviour
         {
             float dt = Time.deltaTime;
             timer -= dt;
+            PlayerFeel.SetGas(Mathf.Lerp(0.15f, 1f, 1f - timer / Mathf.Max(1f, deathTimer)));   // the longer he breathes it, the worse he sees
 
             if (playerStats != null && !playerStats.IsDead() && dt > 0f)
             {
@@ -181,7 +182,7 @@ public class ToxicGasTrap : MonoBehaviour
                     if (tick >= 1f)
                     {
                         tick -= 1f;
-                        playerStats.TakeDamage(damagePerSecond);
+                        playerStats.TakeDamage(damagePerSecond, DamageKind.Gas, transform);
                     }
                 }
             }
@@ -192,8 +193,10 @@ public class ToxicGasTrap : MonoBehaviour
         // If time runs out and trap is still active
         if (isTrapActive && timer <= 0f && !FusesDone && playerStats != null)
         {
-            playerStats.TakeDamage(9999f); // Instant kill
+            playerStats.TakeDamage(9999f, DamageKind.Gas, transform); // Instant kill
         }
+
+        if (playerStats == null || !playerStats.IsDead()) PlayerFeel.SetGas(0f);   // fresh air: the head clears slowly
     }
 
     private IEnumerator HallucinationRoutine()

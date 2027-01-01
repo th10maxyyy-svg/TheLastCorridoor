@@ -200,6 +200,11 @@ public static class GameProgress
         defs.Add(Obj("FUSES", "Rewired", "Restore a fuse box.", "Fuse"));
         defs.Add(Obj("ACID", "Acid Test", "Drain the acid tank and take the key.", "Acid"));
         defs.Add(Obj("BARRIER", "Grounded", "Shut down the electrified barrier.", "Barrier"));
+        defs.Add(new AchievementDef
+        {
+            id = "DECK", title = "Full Deck", description = "Find all 15 cards of his game.",
+            condition = d => JokerCards.Found() >= JokerCards.Count, progress = d => JokerCards.Found(), target = JokerCards.Count
+        });
         defs.Add(Obj("GAS", "Breathe Again", "Escape the toxic gas room.", "Gas"));
         defs.Add(new AchievementDef
         {
@@ -321,7 +326,7 @@ public static class GameProgress
         profile.unlockDatesCSV += id + "=" + System.DateTime.Now.ToString("yyyy-MM-dd") + ";";
         SaveProfile();
         unlockedThisRun.Add(id);
-        GameUI.Toast("ACHIEVEMENT UNLOCKED", def.title + " - " + def.description, true);
+        GameUI.Toast("ACHIEVEMENT UNLOCKED", def.title + "\n<size=20>" + def.description + "</size>", true, def.id);
         Debug.Log("[Achievement] " + def.title);
     }
 
@@ -463,6 +468,32 @@ public static class GameProgress
     // =============================================================================================== item descriptions (inspection, FR_35)
     private static Dictionary<string, string> itemInfo;
 
+    private static Dictionary<string, string> niceNames;
+    /// <summary>The name of a thing as it is written on the screen ("guard key" -> "Guard Room Key").</summary>
+    public static string Nice(string name)
+    {
+        if (niceNames == null)
+            niceNames = new Dictionary<string, string>
+            {
+                { "guard key", "Guard Room Key" }, { "class room key", "Classroom Key" }, { "visit room key", "Visiting Room Key" },
+                { "escapekey", "Escape Key" }, { "redkey", "Red Key" }, { "ice block", "Block of Ice" }, { "genreator power", "electric power" },
+                { "safe code", "right code" },
+            };
+        string k = (name ?? "").Trim();
+        if (niceNames.TryGetValue(k.ToLowerInvariant(), out string n)) return n;
+        char[] c = k.ToCharArray();
+        for (int i = 0; i < c.Length; i++) if (i == 0 || c[i - 1] == ' ') c[i] = char.ToUpperInvariant(c[i]);
+        return new string(c);
+    }
+
+    private static Inventory hand;
+    /// <summary>Is the player holding this right now? (for the words under the crosshair)</summary>
+    public static bool InHand(string item)
+    {
+        if (hand == null) hand = Object.FindAnyObjectByType<Inventory>();
+        return hand != null && hand.HasItem(item);
+    }
+
     public static string DescribeItem(string name)
     {
         if (itemInfo == null)
@@ -483,7 +514,7 @@ public static class GameProgress
                 { "blue key", "A key with a faded blue tag." },
                 { "class room key", "Opens the old classroom." },
                 { "dining room key", "Opens the dining room. The note said: feed him." },
-                { "guard key", "Taken from the guard room. It opens the guards' doors." },
+                { "guard key", "It lay in the toilets, of all places. It opens the Guard Room." },
                 { "ice block", "A block of ice with something frozen inside. It needs heat." },
                 { "office key", "Opens the office on the ground floor." },
                 { "head office key", "Opens the Director's Head Office upstairs." },

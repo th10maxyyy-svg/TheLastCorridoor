@@ -18,13 +18,18 @@ public static class TLCHud
     private const int EW = 116, EH = 76;
 
     private static float shownHp = 1f, ghostHp = 1f, ghostHold, lastHp = 1f, hitFlash;
-    private static float staminaFullFor, staminaAlpha = 1f;
+    private static float staminaFullFor, staminaAlpha = 1f, calmFor;
     private static float danger, vignetteAlpha;
+    /// <summary>How close the threat is right now, 0..1 (read by PlayerFeel).</summary>
+    public static float Danger => danger;
+    private static int subtitleSize;
+    /// <summary>Heart rate shown on the heart monitor.</summary>
+    public static float Bpm { get; private set; } = 68f;
     private static EnemyAI enemy;
     private static float nextEnemyLook;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    private static void ResetStatics() { enemy = null; shownHp = ghostHp = lastHp = 1f; ecgY = null; }
+    private static void ResetStatics() { enemy = null; shownHp = ghostHp = lastHp = 1f; ecgY = null; danger = 0f; }
 
     public static void Tick(TLCCanvas ui, PlayerController pc, bool hudVisible)
     {
@@ -54,19 +59,28 @@ public static class TLCHud
                 target = Mathf.Clamp01(1f - (d - 3f) / 12f);
             }
             if (enemy.State == EnemyAI.AIState.Chase) target = Mathf.Max(target, 0.65f);
+            if (enemy.State == EnemyAI.AIState.Torment) target = Mathf.Max(target, 0.8f);
         }
         if (pc.isHidden) target *= 0.6f;
         danger = Mathf.MoveTowards(danger, target, dt * (target > danger ? 1.5f : 0.4f));
 
         float bpm = dead ? 0f : 68f + (1f - hp) * 45f + danger * 60f;
-        UpdateVitals(ui, hp, st, bpm, dead, dt);
+        Bpm = bpm;
+        UpdateVitals(ui, pc, hp, st, bpm, dead, dt);
         UpdateVignette(ui, pc.isHidden, hp, bpm, dead, dt);
     }
 
     // ------------------------------------------------------------------ vitals
-    private static void UpdateVitals(TLCCanvas ui, float hp, float st, float bpm, bool dead, float dt)
+    private static void UpdateVitals(TLCCanvas ui, PlayerController pc, float hp, float st, float bpm, bool dead, float dt)
     {
         if (ui.vitals == null) return;
+        // no heart monitor over a cinematic; it fades in when the player is in control again
+        bool film = pc.isCinematicPlaying || pc.IsWakingUp;
+        // calm and healthy: it steps back. He is near, he is hurt or he runs: it is there at once
+        bool calm = hp > 0.995f && danger < 0.12f && st > 0.995f;
+        calmFor = calm ? calmFor + dt : 0f;
+        float want = calmFor > 5f ? 0.30f : 1f;
+        ui.vitals.alpha = film ? 0f : Mathf.MoveTowards(ui.vitals.alpha, want, dt * (want > ui.vitals.alpha ? 2.5f : 0.5f));
 
         // health: fast fill, slow "ghost" that shows what was just lost
         if (hp < lastHp - 0.001f) { ghostHold = 0.7f; hitFlash = 1f; }
@@ -81,13 +95,13 @@ public static class TLCHud
         if (ui.hpFillImage != null)
         {
             float low = hp < 0.3f ? 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * bpm / 60f * Mathf.PI * 2f) : 0f;
-            Color baseC = Color.Lerp(new Color(0.62f, 0.04f, 0.04f), new Color(0.48f, 0.03f, 0.03f), 1f - hp);
+            Color baseC = Color.Lerp(new Color(0.88f, 0.85f, 0.80f), new Color(0.78f, 0.10f, 0.07f), Mathf.Clamp01((1f - hp) * 1.6f));
             ui.hpFillImage.color = Color.Lerp(baseC, new Color(0.95f, 0.15f, 0.1f), low * 0.6f + hitFlash * 0.5f);
         }
         if (ui.hpFrame != null)
         {
             Outline o = ui.hpFrame.GetComponent<Outline>();
-            if (o != null) o.effectColor = Color.Lerp(new Color(0.75f, 0.68f, 0.6f, 0.35f), new Color(1f, 0.85f, 0.8f, 0.9f), hitFlash);
+            if (o != null) o.effectColor = Color.Lerp(new Color(0.75f, 0.68f, 0.6f, 0.22f), new Color(1f, 0.85f, 0.8f, 0.9f), hitFlash);
         }
         SetText(ui.vitalsHp, Mathf.CeilToInt(hp * 100f).ToString());
         SetText(ui.vitalsBpm, dead ? "- - -" : Mathf.RoundToInt(bpm) + " BPM");
@@ -137,11 +151,11 @@ public static class TLCHud
         }
         if (ecgCursor > EW * 1000f) ecgCursor -= EW * 1000f;
 
-        // redraw: faint grid + the trace
-        Color32 bg = new Color32(0, 10, 4, 255), grid = new Color32(30, 48, 30, 255);
+        // redraw: only the trace, it fades behind the cursor
+        Color32 bg = new Color32(230, 60, 48, 0);
         for (int y = 0; y < EH; y++)
             for (int x = 0; x < EW; x++)
-                ecgPx[y * EW + x] = (x % 12 == 0 || y % 12 == 0) ? grid : bg;
+                ecgPx[y * EW + x] = bg;
         int head = ((Mathf.FloorToInt(ecgCursor) % EW) + EW) % EW;
         Color32 line = dead ? new Color32(150, 150, 150, 255) : new Color32(255, 70, 55, 255);
         for (int x = 1; x < EW; x++)
@@ -150,9 +164,8 @@ public static class TLCHud
             int y0 = Mathf.RoundToInt(EH * 0.42f + ecgY[x - 1] * EH * 0.42f), y1 = Mathf.RoundToInt(EH * 0.42f + ecgY[x] * EH * 0.42f);
             int lo = Mathf.Clamp(Mathf.Min(y0, y1), 0, EH - 1), hi = Mathf.Clamp(Mathf.Max(y0, y1), 0, EH - 1);
             int age = (head - x + EW) % EW;
-            byte fade = (byte)Mathf.Clamp(255 - age * 1.4f, 70, 255);
-            Color32 c = new Color32(line.r, line.g, line.b, 255);
-            c.r = (byte)(c.r * fade / 255); c.g = (byte)(c.g * fade / 255); c.b = (byte)(c.b * fade / 255);
+            byte fade = (byte)Mathf.Clamp(255 - age * 2.4f, 12, 255);
+            Color32 c = new Color32(line.r, line.g, line.b, fade);
             for (int y = lo; y <= hi; y++)
             {
                 ecgPx[y * EW + x] = c;
@@ -219,12 +232,13 @@ public static class TLCHud
     {
         if (ui.subtitleGroup == null || ui.subtitleText == null) return;
         float now = Time.unscaledTime;
-        bool on = now < Subtitles.Until && !string.IsNullOrEmpty(Subtitles.Current);
+        bool on = now < Subtitles.Until && !string.IsNullOrEmpty(Subtitles.Current) && !ConsumedEndingCinematic.IsPlaying;      // that film writes them itself, above its black bars
         if (on && ui.subtitleText.text != Subtitles.Current)
         {
+            if (subtitleSize == 0) subtitleSize = ui.subtitleText.fontSize; ui.subtitleText.fontSize = Subtitles.Mode == 2 ? Mathf.RoundToInt(subtitleSize * 1.4f) : subtitleSize;
             ui.subtitleText.text = Subtitles.Current;
             if (ui.subtitleBack != null)
-                ui.subtitleBack.rectTransform.sizeDelta = new Vector2(Mathf.Min(ui.subtitleText.preferredWidth + 48f, 1300f), 52f);
+                ui.subtitleBack.rectTransform.sizeDelta = new Vector2(Mathf.Min(ui.subtitleText.preferredWidth + 260f, 1500f), 92f);
         }
         float a = on ? Mathf.Clamp01(Mathf.Min((now - Subtitles.StartedAt) * 6f, (Subtitles.Until - now) * 3f)) : 0f;
         ui.subtitleGroup.alpha = Mathf.MoveTowards(ui.subtitleGroup.alpha, a, Time.unscaledDeltaTime * 6f);

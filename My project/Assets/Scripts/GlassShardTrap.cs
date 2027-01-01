@@ -39,6 +39,16 @@ public class GlassShardTrap : MonoBehaviour
     private void TriggerTrap(GameObject player)
     {
         lastTriggerTime = Time.time;
+        EnemyAI enemyAI = FindAnyObjectByType<EnemyAI>();
+
+        // CAREFUL STEPS: crouching over the glass only makes a small crunch - no cut, and it can only be heard close by
+        PlayerController pc = player.GetComponent<PlayerController>();
+        if (pc != null && pc.IsCrouching)
+        {
+            if (glassBreakSound != null) audioSource.PlayOneShot(glassBreakSound, 0.25f);
+            if (enemyAI != null) enemyAI.HearNoise(transform.position, 5f);
+            return;
+        }
         Debug.Log("Player stepped on glass shards!");
 
         // 1. Play Sound
@@ -51,16 +61,20 @@ public class GlassShardTrap : MonoBehaviour
         PlayerStats stats = player.GetComponent<PlayerStats>();
         if (stats != null)
         {
-            stats.TakeDamage(damageAmount);
+            stats.TakeDamage(damageAmount, DamageKind.Glass, transform);
+            if (pc != null && !stats.IsDead())
+            {
+                pc.SlowFor(0.65f, 2.5f);   // limps for a moment
+                InteractionRaycast.Notify(stats, "Glass! Crouch (Ctrl) to step over it carefully.", 3.5f);
+            }
         }
 
         // 3. Alert Enemy (Noise Event)
-        EnemyAI enemyAI = FindAnyObjectByType<EnemyAI>();
         if (enemyAI != null)
         {
-            enemyAI.HearNoise(transform.position);
+            enemyAI.HearNoise(transform.position, noiseRadius);
         }
-        
+
         // Removed the line that disabled the collider, so it can be triggered again!
     }
 }

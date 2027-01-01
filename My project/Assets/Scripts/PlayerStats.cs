@@ -9,9 +9,9 @@ public class PlayerStats : MonoBehaviour
 
     [Header("Stamina Settings")]
     [SerializeField] private float maxStamina = 100f;
-    [SerializeField] private float staminaDepletionRate = 20f; 
-    [SerializeField] private float staminaRegenRate = 15f;      
-    [SerializeField] private float regenDelay = 1.5f;          
+    [SerializeField] private float staminaDepletionRate = 20f;
+    [SerializeField] private float staminaRegenRate = 15f;
+    [SerializeField] private float regenDelay = 1.5f;
     private float currentStamina;
     private float regenTimer;
 
@@ -41,18 +41,19 @@ public class PlayerStats : MonoBehaviour
     [Tooltip("Screen par blood dikhane wala image")]
     public UnityEngine.UI.Image bloodOverlay;
     [Tooltip("Kitne seconds tak khoon screen par rahay ga")]
-    public float bloodDisplayTime = 6f;
+    public float bloodDisplayTime = 3f;
     [Tooltip("Khoon kitni tezi se fade out hoga")]
     public float bloodFadeSpeed = 0.5f;
 
     private float currentBloodAlpha = 0f;
     private float bloodTimer = 0f;
+    private float bloodPeak = 1f;
 
     void Start()
     {
         currentHealth = maxHealth;
         currentStamina = maxStamina;
-        
+
         // AUTO-FIX: Create audio source for breathing if it's missing!
         if (breathingAudioSource == null)
         {
@@ -68,7 +69,7 @@ public class PlayerStats : MonoBehaviour
         }
 
         UpdateUI();
-        
+
         if (bloodOverlay != null)
         {
             Color c = bloodOverlay.color;
@@ -81,6 +82,7 @@ public class PlayerStats : MonoBehaviour
     void Update()
     {
         HandleStaminaRegen();
+        CatchBreath();
         HandleBreathing();
 
         // Handle blood overlay fading
@@ -90,20 +92,33 @@ public class PlayerStats : MonoBehaviour
             {
                 bloodTimer -= Time.deltaTime;
                 // Khoon fauran (instantly) screen par aata hai
-                currentBloodAlpha = Mathf.Lerp(currentBloodAlpha, 1f, Time.deltaTime * 15f);
+                currentBloodAlpha = Mathf.Lerp(currentBloodAlpha, bloodPeak, Time.deltaTime * 15f);
             }
             else
             {
                 // Timer khatam hone par ahista ahista fade out hota hai
-                currentBloodAlpha = Mathf.Lerp(currentBloodAlpha, 0f, Time.deltaTime * bloodFadeSpeed);
+                // (the worse he is hurt, the more of it stays)
+                // (a light wound clears completely: nobody wants to look through a red frame for half an hour)
+                float hurt = Mathf.InverseLerp(0.5f, 0.05f, currentHealth / maxHealth);
+                currentBloodAlpha = Mathf.Lerp(currentBloodAlpha, hurt * 0.34f, Time.deltaTime * 0.9f);
             }
 
             Color c = bloodOverlay.color;
-            c.a = currentBloodAlpha;
+            // closed eyes see no blood; in his death scenes it steps back, so his face stays readable
+            c.a = currentBloodAlpha * (1f - PlayerFeel.Eyes) * (DeathScenes.IsPlaying ? 0.45f : 0.9f);
             bloodOverlay.color = c;
         }
 
         UpdateUI();
+    }
+
+    // When nobody has hurt him for a while he gets back on his feet - never further than this. The rest is what medkits are for.
+    private const float SelfHealTo = 60f, SelfHealAfter = 14f, SelfHealRate = 1.1f;
+    private float lastHurt = -100f;
+    private void CatchBreath()
+    {
+        if (isDead || currentHealth >= SelfHealTo || Time.time - lastHurt < SelfHealAfter || TLCHud.Danger > 0.7f) return;
+        currentHealth = Mathf.Min(SelfHealTo, currentHealth + SelfHealRate * Time.deltaTime);
     }
 
     private void HandleStaminaRegen()
@@ -170,21 +185,30 @@ public class PlayerStats : MonoBehaviour
     {
         currentStamina -= staminaDepletionRate * deltaTime;
         currentStamina = Mathf.Max(currentStamina, 0f);
-        regenTimer = regenDelay; 
+        regenTimer = regenDelay;
     }
 
     public bool HasStamina()
     {
-        return currentStamina > 0.5f; 
+        return currentStamina > 0.5f;
     }
 
     /// <summary>True during the ending cinematic - nothing may kill the player while the story wraps up.</summary>
     [HideInInspector] public bool isInvulnerable = false;
 
-    public void TakeDamage(float amount)
+    /// <summary>What caused the last damage - decides which death scene plays.</summary>
+    public DamageKind LastDamageKind { get; private set; } = DamageKind.Generic;
+    public Transform LastDamageSource { get; private set; }
+
+    public void TakeDamage(float amount) { TakeDamage(amount, DamageKind.Generic, null); }
+
+    public void TakeDamage(float amount, DamageKind kind, Transform source = null)
     {
         if (isDead || isInvulnerable || amount <= 0f) return;
 
+        LastDamageKind = kind;
+        lastHurt = Time.time;
+        LastDamageSource = source;
         currentHealth -= amount;
         currentHealth = Mathf.Max(currentHealth, 0f);
 
@@ -197,14 +221,20 @@ public class PlayerStats : MonoBehaviour
         }
 
         // Screen par khoon ka chheenta (splatter) show karein
-        if (bloodOverlay != null)
+        // (gas and electricity do not splash blood)
+        if (bloodOverlay != null && kind != DamageKind.Gas && kind != DamageKind.Electric)
         {
-            bloodTimer = bloodDisplayTime; // Ye khoon ko screen par rok kar rakhega
+            bloodTimer = Mathf.Min(bloodDisplayTime, 0.9f);   // a splash - then the view clears again, he has to be able to run
+            bloodPeak = Mathf.Clamp01(0.5f + amount / 60f);
         }
 
         if (currentHealth <= 0f)
         {
             Die();
+        }
+        else
+        {
+            PlayerFeel.Hit(kind, amount, source);
         }
     }
 
@@ -237,18 +267,18 @@ public class PlayerStats : MonoBehaviour
     {
         isDead = true;
         Debug.Log("Player has died!");
-        
+
         if (breathingAudioSource != null && breathingAudioSource.isPlaying)
         {
             breathingAudioSource.Stop();
         }
-        
+
         PlayerController pc = GetComponent<PlayerController>();
         if (pc != null)
         {
             pc.TriggerDeathCinematic();
         }
-        
+
         GameManager gameManager = FindAnyObjectByType<GameManager>();
         if (gameManager != null)
         {
@@ -266,6 +296,14 @@ public class PlayerStats : MonoBehaviour
         {
             staminaSlider.value = currentStamina / maxStamina;
         }
+    }
+
+    /// <summary>The health of a loaded save (never so low that the next scratch kills).</summary>
+    public void RestoreHealth(float health)
+    {
+        if (isDead || health <= 0f) return;
+        currentHealth = Mathf.Clamp(health, maxHealth * 0.2f, maxHealth);
+        UpdateUI();
     }
 
     public void LoadStats(float health, float stamina)

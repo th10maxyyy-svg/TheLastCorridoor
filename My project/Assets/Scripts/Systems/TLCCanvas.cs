@@ -42,6 +42,7 @@ public class TLCCanvas : MonoBehaviour
     public Text subtitleText;
 
     [Header("Controls screen")]
+    public GameObject controlsKeyRow;          // "F1 - this screen": not there for a controller, it has no such button
     public GameObject controlsPanel;
     public Button controlsContinue;
 
@@ -86,6 +87,7 @@ public class TLCCanvas : MonoBehaviour
     public Text jItemsInHand, jItemsEmpty, jItemName, jItemDesc, jItemFoot; public RectTransform jItemsContent; public GameObject jItemTemplate;
     public Text jNotesCounts, jNotesEmpty, jNoteHeading, jNoteText; public RectTransform jNotesContent; public GameObject jNoteTemplate;
     public RectTransform jStatsContent; public GameObject jStatTemplate;
+    public RawImage jCardBig; public RawImage[] jCardSlots; public Button[] jCardButtons; public Text jCardName, jCardHint;
 
     public GameObject confirmPanel;
     public Text confirmQuestion, confirmInfo;
@@ -115,10 +117,7 @@ public class TLCCanvas : MonoBehaviour
     public GameObject cinematic;
     public Image cineBlack, cineRed;
     public RawImage cineBlood, lidTop, lidBottom;
-    public Text cineSubtitle, cineTitle, cineTitleLine, cineSkip;
-
-    [Header("Intro")]
-    public Text introSkipHint;
+    public Text cineSubtitle, cineTitle, cineTitleLine;
 
     [System.Serializable] public class SlotRow { public GameObject root; public TLCCard card; public Text badge, label, details, buttonLabel; public Button button; }
     [System.Serializable] public class SettingRow { public Text label, value; public Slider slider; }
@@ -157,6 +156,7 @@ public class TLCCanvas : MonoBehaviour
         if (cineBlood != null && cineBlood.texture == null) cineBlood.texture = BloodTexture();
         if (lidTop != null && lidTop.texture == null) lidTop.texture = LidTexture();
         if (lidBottom != null && lidBottom.texture == null) lidBottom.texture = LidTexture();
+        if (Application.isPlaying && GetComponent<UIPolish>() == null) gameObject.AddComponent<UIPolish>().Setup(this);
     }
 
     public void HideAll()
@@ -171,7 +171,6 @@ public class TLCCanvas : MonoBehaviour
         SetActive(controlsPanel, false);
         if (subtitleGroup != null) subtitleGroup.alpha = 0f;
         if (deathGroup != null) deathGroup.gameObject.SetActive(false);
-        if (introSkipHint != null) introSkipHint.gameObject.SetActive(false);
         SetText(notification, ""); SetText(roomName, ""); SetText(floorName, ""); SetText(prompt, "");
     }
 
@@ -278,25 +277,28 @@ public class TLCCanvas : MonoBehaviour
 /// </summary>
 public static class TLCUIFactory
 {
-    public static readonly Color Blood = new Color(0.78f, 0.34f, 0.16f);
-    public static readonly Color Bone = new Color(0.88f, 0.84f, 0.78f);
-    public static readonly Color Dim = new Color(0.62f, 0.58f, 0.54f);
-    public static readonly Color Gold = new Color(0.95f, 0.75f, 0.25f);
+    // one hand with the main menu: black, bone, blood
+    public static readonly Color Blood = new Color(0.84f, 0.16f, 0.12f);
+    public static readonly Color Bone = new Color(0.91f, 0.88f, 0.83f);
+    public static readonly Color Dim = new Color(0.60f, 0.57f, 0.53f);
+    public static readonly Color Gold = new Color(0.95f, 0.80f, 0.52f);
     public static readonly Color Black82 = new Color(0f, 0f, 0f, 0.82f);
-    public static readonly Color PanelBg = new Color(0.045f, 0.038f, 0.036f, 0.97f);
-    public static readonly Color Red = new Color(0.50f, 0.17f, 0.08f, 0.97f);
-    public static readonly Color RedDark = new Color(0.24f, 0.10f, 0.06f, 0.95f);
-    public static readonly Color Gray = new Color(0.13f, 0.105f, 0.095f, 0.95f);
-    public static readonly Color CardBg = new Color(0.080f, 0.066f, 0.060f, 1f);
-    public static readonly Color CardHi = new Color(0.165f, 0.108f, 0.045f, 1f);
-    public static readonly Color Rust = new Color(0.42f, 0.22f, 0.12f, 1f);
-    public static readonly Color RustDim = new Color(0.25f, 0.13f, 0.08f, 1f);
+    public static readonly Color PanelBg = new Color(0.012f, 0.010f, 0.010f, 0.62f);
+    public static readonly Color Red = new Color(0.62f, 0.09f, 0.06f, 0.97f);
+    public static readonly Color RedDark = new Color(1f, 1f, 1f, 0.003f);
+    public static readonly Color Gray = new Color(1f, 1f, 1f, 0.010f);
+    public static readonly Color CardBg = new Color(1f, 1f, 1f, 0.008f);
+    public static readonly Color CardHi = new Color(0.60f, 0.05f, 0.04f, 0.085f);
+    public static readonly Color Rust = new Color(0.66f, 0.10f, 0.07f, 0.85f);
+
+    private static Sprite Pic(string name) => Resources.Load<Sprite>("UI/" + name);
 
     private static Font font;
     public static Font UIFont
     {
         get
         {
+            if (font == null) font = Resources.Load<Font>("Intro/Oswald");
             if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             return font;
         }
@@ -362,27 +364,52 @@ public static class TLCUIFactory
         img.color = Color.white;
         Button b = rt.gameObject.AddComponent<Button>();
         b.targetGraphic = img;
-        SetButtonColors(b, false);
         b.navigation = new Navigation { mode = Navigation.Mode.None };
-        lbl = Txt(rt, "Label", label, size, new Color(0.82f, 0.66f, 0.54f), listItem ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter, listItem ? FontStyle.Normal : FontStyle.Bold);
+        TLCButtonFX fx = rt.gameObject.AddComponent<TLCButtonFX>();
+        // a dry stroke of blood, drawn from the left behind a list entry / from the middle behind a single button
+        fx.stroke = Img(rt, "Stroke", new Color(0.86f, 0.12f, 0.08f, 0f));
+        fx.stroke.sprite = Pic(listItem ? "Menu_Stroke" : "Menu_Stroke_Mid");
+        Stretch(fx.stroke.rectTransform);
+        if (listItem)
+        {
+            fx.stroke.type = Image.Type.Filled; fx.stroke.fillMethod = Image.FillMethod.Horizontal;
+            fx.mark = Img(rt, "Mark", Blood);
+            fx.mark.rectTransform.anchorMin = Vector2.zero; fx.mark.rectTransform.anchorMax = new Vector2(0f, 1f);
+            fx.mark.rectTransform.sizeDelta = new Vector2(3f, 0f); fx.mark.rectTransform.anchoredPosition = Vector2.zero;
+            fx.step = 10f;
+        }
+        lbl = Txt(rt, "Label", label, size, new Color(0.72f, 0.68f, 0.62f), listItem ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter);
         Stretch(lbl.rectTransform);
-        if (listItem) { lbl.rectTransform.offsetMin = new Vector2(14f, 0f); lbl.rectTransform.offsetMax = new Vector2(-10f, 0f); lbl.horizontalOverflow = HorizontalWrapMode.Overflow; }
-        rt.gameObject.AddComponent<TLCButtonFX>().label = lbl;
+        if (listItem) { lbl.rectTransform.offsetMin = new Vector2(16f, 0f); lbl.rectTransform.offsetMax = new Vector2(-10f, 0f); lbl.horizontalOverflow = HorizontalWrapMode.Overflow; }
+        fx.label = lbl;
+        SetButtonColors(b, false);
         return b;
     }
 
-    /// <summary>Normal rust-grey button, or the "selected" look (tab that is open / list item that is chosen).</summary>
+    /// <summary>The "selected" look (tab that is open / list item that is chosen) or the normal one. The stroke is drawn by TLCButtonFX.</summary>
     public static void SetButtonColors(Button b, bool on)
     {
+        TLCButtonFX fx = b.GetComponent<TLCButtonFX>();
+        if (fx != null) fx.chosen = on;
         ColorBlock cb = b.colors;
-        cb.normalColor = on ? Red : Gray;
-        cb.highlightedColor = on ? new Color(0.62f, 0.22f, 0.10f, 1f) : Red;
-        cb.pressedColor = RedDark;
-        cb.selectedColor = cb.normalColor;
-        cb.disabledColor = new Color(0.10f, 0.08f, 0.07f, 0.7f);
-        cb.colorMultiplier = 1f;
-        cb.fadeDuration = 0.08f;
+        cb.normalColor = cb.highlightedColor = cb.pressedColor = cb.selectedColor = cb.disabledColor = new Color(0f, 0f, 0f, 0f);
+        cb.colorMultiplier = 1f; cb.fadeDuration = 0f;
         b.colors = cb;
+    }
+
+    /// <summary>A key of a machine: a real dark plate instead of loose letters (keypad, small arrows).</summary>
+    private static void Plate(Button b, float light)
+    {
+        ColorBlock cb = b.colors;
+        cb.normalColor = new Color(light, light * 0.97f, light * 0.94f, 1f);
+        cb.highlightedColor = new Color(light * 1.7f, light * 1.5f, light * 1.4f, 1f);
+        cb.pressedColor = new Color(0.42f, 0.06f, 0.04f, 1f);
+        cb.selectedColor = cb.normalColor;
+        cb.disabledColor = new Color(light * 0.5f, light * 0.5f, light * 0.5f, 1f);
+        cb.fadeDuration = 0.06f;
+        b.colors = cb;
+        TLCButtonFX fx = b.GetComponent<TLCButtonFX>();
+        if (fx.stroke != null) { Object.DestroyImmediate(fx.stroke.gameObject); fx.stroke = null; }
     }
 
     private static Image Edge(Transform p, string name, Color c, Vector2 aMin, Vector2 aMax, Vector2 size, Vector2 pos)
@@ -410,41 +437,32 @@ public static class TLCUIFactory
         return card;
     }
 
-    /// <summary>Full-screen dim + centred window with the rusty double frame. Returns the window.</summary>
+    /// <summary>The game goes dark, a sheet of black with a thin red line above and below. No boxes, no frames. Returns the sheet.</summary>
     public static RectTransform Window(Transform panel, float w, float h)
     {
-        Image dim = Img(panel, "Dim", Black82, true);
+        Image dim = Img(panel, "Dim", new Color(0f, 0f, 0f, 0.87f), true);
         Stretch(dim.rectTransform);
         Image win = Img(panel, "Window", PanelBg, true);
         RectTransform r = win.rectTransform;
         Center(r, 0f, 0f, w, h);
-        Edge(r, "FrameTop", Rust, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 3), new Vector2(0, -1.5f));
-        Edge(r, "FrameBottom", Rust, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 3), new Vector2(0, 1.5f));
-        Edge(r, "FrameLeft", Rust, new Vector2(0, 0), new Vector2(0, 1), new Vector2(3, 0), new Vector2(1.5f, 0));
-        Edge(r, "FrameRight", Rust, new Vector2(1, 0), new Vector2(1, 1), new Vector2(3, 0), new Vector2(-1.5f, 0));
-        Edge(r, "InnerTop", RustDim, new Vector2(0, 1), new Vector2(1, 1), new Vector2(-20, 1.5f), new Vector2(0, -10.75f));
-        Edge(r, "InnerBottom", RustDim, new Vector2(0, 0), new Vector2(1, 0), new Vector2(-20, 1.5f), new Vector2(0, 10.75f));
-        Edge(r, "InnerLeft", RustDim, new Vector2(0, 0), new Vector2(0, 1), new Vector2(1.5f, -20), new Vector2(10.75f, 0));
-        Edge(r, "InnerRight", RustDim, new Vector2(1, 0), new Vector2(1, 1), new Vector2(1.5f, -20), new Vector2(-10.75f, 0));
+        Edge(r, "LineTop", Rust, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 2), Vector2.zero);
+        Edge(r, "LineBottom", Rust, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 2), Vector2.zero);
         return r;
     }
 
-    /// <summary>Rusty 3D lettering from the main menu (Resources/MenuButtons/title_*), or plain text if the picture is missing.</summary>
-    public static GameObject Heading(Transform p, string key, string text, float x, float y, float w, float h, int fallbackSize)
+    /// <summary>Big bone-coloured letters on the left with a hairline under them (the first part of the line is blood).</summary>
+    public static GameObject Heading(Transform p, string key, string text, float x, float y, float w, float h, int size)
     {
-        Texture2D t = Resources.Load<Texture2D>("MenuButtons/title_" + key);
-        if (t != null)
-        {
-            RectTransform rt = Make("Heading_" + key, p);
-            RawImage ri = rt.gameObject.AddComponent<RawImage>();
-            ri.texture = t; ri.raycastTarget = false;
-            float hh = Mathf.Min(h, 78f), ww = hh * t.width / t.height;
-            Place(rt, x + (w - ww) * 0.5f, y + (h - hh) * 0.5f, ww, hh);
-            return rt.gameObject;
-        }
-        Text tx = Txt(p, "Heading_" + key, text, fallbackSize, Blood, TextAnchor.MiddleCenter, FontStyle.Bold);
-        Place(tx.rectTransform, x, y, w, h);
-        return tx.gameObject;
+        RectTransform box = Make("Heading_" + key, p);
+        Place(box, x + 40f, y, w - 80f, h);
+        Text tx = Txt(box, "Text", text, size, Bone, TextAnchor.LowerLeft);
+        Stretch(tx.rectTransform); tx.rectTransform.offsetMin = new Vector2(0f, 6f);
+        tx.horizontalOverflow = HorizontalWrapMode.Overflow;
+        Image line = Img(box, "Line", new Color(1f, 1f, 1f, 0.14f));
+        line.rectTransform.anchorMin = Vector2.zero; line.rectTransform.anchorMax = new Vector2(1f, 0f); line.rectTransform.sizeDelta = new Vector2(0f, 1.5f); line.rectTransform.anchoredPosition = Vector2.zero;
+        Image red = Img(box, "LineRed", Blood);
+        red.rectTransform.anchorMin = red.rectTransform.anchorMax = Vector2.zero; red.rectTransform.pivot = new Vector2(0f, 0.5f); red.rectTransform.sizeDelta = new Vector2(72f, 3f); red.rectTransform.anchoredPosition = Vector2.zero;
+        return box.gameObject;
     }
 
     public static ScrollRect Scroll(Transform p, string name, float x, float y, float w, float h, out RectTransform content, int gridColumns = 0, Vector2 cell = default, float spacing = 6f)
@@ -481,8 +499,8 @@ public static class TLCUIFactory
 
         RectTransform sbRt = Make("Scrollbar", rt);
         sbRt.anchorMin = new Vector2(1f, 0f); sbRt.anchorMax = new Vector2(1f, 1f); sbRt.pivot = new Vector2(1f, 0.5f);
-        sbRt.sizeDelta = new Vector2(12f, 0f); sbRt.anchoredPosition = Vector2.zero;
-        Image sbBg = sbRt.gameObject.AddComponent<Image>(); sbBg.color = new Color(0.10f, 0.08f, 0.07f, 1f);
+        sbRt.sizeDelta = new Vector2(5f, 0f); sbRt.anchoredPosition = Vector2.zero;
+        Image sbBg = sbRt.gameObject.AddComponent<Image>(); sbBg.color = new Color(1f, 1f, 1f, 0.02f);
         Scrollbar sb = sbRt.gameObject.AddComponent<Scrollbar>();
         sb.direction = Scrollbar.Direction.BottomToTop;
         RectTransform area = Make("Sliding Area", sbRt); Stretch(area);
@@ -499,19 +517,19 @@ public static class TLCUIFactory
         RectTransform rt = Make("Slider", p);
         Place(rt, x, y, w, h);
         Slider s = rt.gameObject.AddComponent<Slider>();
-        Image bg = Img(rt, "Background", new Color(0.20f, 0.13f, 0.09f, 1f));
-        bg.rectTransform.anchorMin = new Vector2(0f, 0.5f); bg.rectTransform.anchorMax = new Vector2(1f, 0.5f); bg.rectTransform.sizeDelta = new Vector2(0f, 8f);
+        Image bg = Img(rt, "Background", new Color(1f, 1f, 1f, 0.05f));
+        bg.rectTransform.anchorMin = new Vector2(0f, 0.5f); bg.rectTransform.anchorMax = new Vector2(1f, 0.5f); bg.rectTransform.sizeDelta = new Vector2(0f, 3f);
         RectTransform fillArea = Make("Fill Area", rt);
-        fillArea.anchorMin = new Vector2(0f, 0.5f); fillArea.anchorMax = new Vector2(1f, 0.5f); fillArea.sizeDelta = new Vector2(0f, 8f);
-        Image fill = Img(fillArea, "Fill", new Color(0.70f, 0.30f, 0.13f, 1f));
+        fillArea.anchorMin = new Vector2(0f, 0.5f); fillArea.anchorMax = new Vector2(1f, 0.5f); fillArea.sizeDelta = new Vector2(0f, 3f);
+        Image fill = Img(fillArea, "Fill", Blood);
         fill.rectTransform.sizeDelta = Vector2.zero;
         RectTransform handleArea = Make("Handle Slide Area", rt);
         Stretch(handleArea); handleArea.offsetMin = new Vector2(9f, 0f); handleArea.offsetMax = new Vector2(-9f, 0f);
-        Image handle = Img(handleArea, "Handle", Red, true);
-        handle.rectTransform.sizeDelta = new Vector2(18f, 30f);
+        Image handle = Img(handleArea, "Handle", Bone, true);
+        handle.rectTransform.sizeDelta = new Vector2(8f, 26f);
         s.fillRect = fill.rectTransform; s.handleRect = handle.rectTransform; s.targetGraphic = handle;
         s.direction = Slider.Direction.LeftToRight;
-        ColorBlock cb = s.colors; cb.normalColor = Color.white; cb.highlightedColor = new Color(1.4f, 1.3f, 1.2f, 1f); cb.colorMultiplier = 1.5f; s.colors = cb;
+        ColorBlock cb = s.colors; cb.normalColor = new Color(0.8f, 0.8f, 0.8f, 1f); cb.highlightedColor = Color.white; cb.pressedColor = new Color(1f, 0.45f, 0.38f, 1f); cb.colorMultiplier = 1f; s.colors = cb;
         s.navigation = new Navigation { mode = Navigation.Mode.None };
         return s;
     }
@@ -525,7 +543,9 @@ public static class TLCUIFactory
 
     private static Button BackButton(RectTransform win, float w, float h)
     {
-        return WindowButton(win, "BackButton", "BACK", (w - 260f) * 0.5f, h - 80f, 260f, 56f);
+        Button b = Btn(win, "BackButton", "BACK", 28, out _, true);
+        Place((RectTransform)b.transform, 40f, h - 78f, 240f, 50f);
+        return b;
     }
 
     private static RectTransform Panel(Transform parent, string name)
@@ -564,15 +584,13 @@ public static class TLCUIFactory
         BuildJournal(ui, panels);
         BuildConfirm(ui, panels);
         BuildControls(ui, panels);
+        Text hints = Txt(panels, "KeyHints", "<color=#d8d2c8>W S</color>  select        <color=#d8d2c8>ENTER</color>  confirm        <color=#d8d2c8>ESC</color>  back", 20, Dim, TextAnchor.MiddleRight, FontStyle.Normal, true);
+        hints.rectTransform.anchorMin = hints.rectTransform.anchorMax = hints.rectTransform.pivot = new Vector2(1f, 0f);
+        hints.rectTransform.sizeDelta = new Vector2(600f, 30f); hints.rectTransform.anchoredPosition = new Vector2(-70f, 14f);
         BuildSummary(ui, t);
         BuildKeypad(ui, t);
         BuildDeath(ui, t);
         BuildCinematic(ui, t);
-        Text skip = Txt(t, "IntroSkipHint", "Press SPACE to skip", 16, new Color(1f, 1f, 1f, 0.6f), TextAnchor.LowerRight);
-        RectTransform sr = skip.rectTransform;
-        sr.anchorMin = sr.anchorMax = new Vector2(1f, 0f); sr.pivot = new Vector2(1f, 0f); sr.sizeDelta = new Vector2(300f, 30f); sr.anchoredPosition = new Vector2(-20f, 10f);
-        ui.introSkipHint = skip;
-
         ui.HideAll();
         return root;
     }
@@ -585,11 +603,11 @@ public static class TLCUIFactory
         ui.crosshair = Img(hud, "Crosshair", Color.white);
         Center(ui.crosshair.rectTransform, 0f, 0f, 5f, 5f);
         ui.notification = Txt(hud, "Notification", "", 24, Color.yellow, TextAnchor.MiddleCenter, FontStyle.Bold, true);
-        Center(ui.notification.rectTransform, 0f, 130f, 800f, 80f);
-        ui.roomName = Txt(hud, "RoomName", "", 30, new Color(0.93f, 0.89f, 0.82f), TextAnchor.MiddleCenter, FontStyle.Bold, true);
-        Center(ui.roomName.rectTransform, 0f, 80f, 800f, 40f);
-        ui.floorName = Txt(hud, "FloorName", "", 15, new Color(0.8f, 0.25f, 0.2f, 0.95f), TextAnchor.MiddleCenter, FontStyle.Bold);
-        Center(ui.floorName.rectTransform, 0f, 53f, 800f, 22f);
+        Center(ui.notification.rectTransform, 0f, -175f, 900f, 80f);      // (below the middle: it must never cover his face)
+        ui.roomName = Txt(hud, "RoomName", "", 46, new Color(0.93f, 0.89f, 0.82f), TextAnchor.MiddleCenter, FontStyle.Bold, true);
+        Center(ui.roomName.rectTransform, 0f, 330f, 1000f, 60f);
+        ui.floorName = Txt(hud, "FloorName", "", 19, new Color(0.86f, 0.24f, 0.19f, 0.95f), TextAnchor.MiddleCenter, FontStyle.Normal, true);
+        Center(ui.floorName.rectTransform, 0f, 290f, 800f, 26f);
         ui.prompt = Txt(hud, "InteractPrompt", "", 22, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold, true);
         Center(ui.prompt.rectTransform, 0f, -70f, 700f, 40f);
 
@@ -627,31 +645,28 @@ public static class TLCUIFactory
         ui.vitals = root.gameObject.AddComponent<CanvasGroup>();
         ui.vitals.interactable = false; ui.vitals.blocksRaycasts = false;
 
-        // glass panel: dark, a thin rusty frame and a red edge on the left
-        Image bg = Img(root, "Panel", new Color(0.02f, 0.015f, 0.015f, 0.62f));
-        Stretch(bg.rectTransform);
-        Outline ol = bg.gameObject.AddComponent<Outline>(); ol.effectColor = new Color(0.45f, 0.12f, 0.08f, 0.45f); ol.effectDistance = new Vector2(1f, -1f);
-        Image edge = Img(root, "Edge", new Color(0.62f, 0.07f, 0.05f, 0.9f));
-        BL(edge.rectTransform, 0f, 0f, 3f, 104f);
+        // no box: only a soft shadow so the letters can be read on bright walls
+        Image bg = Img(root, "Panel", new Color(0f, 0f, 0f, 0.75f));
+        bg.sprite = Pic("Soft_Shade");
+        BL(bg.rectTransform, -90f, -60f, 640f, 220f);
 
         // heart monitor screen
-        Image scr = Img(root, "MonitorScreen", new Color(0f, 0.02f, 0.01f, 0.85f));
+        Image scr = Img(root, "MonitorScreen", new Color(0f, 0f, 0f, 0f));
         BL(scr.rectTransform, 12f, 12f, 120f, 80f);
-        Outline so = scr.gameObject.AddComponent<Outline>(); so.effectColor = new Color(0.2f, 0.05f, 0.04f, 0.8f);
         RectTransform ecg = BL(Make("ECG", scr.transform), 2f, 2f, 116f, 76f);
         ui.vitalsEcg = ecg.gameObject.AddComponent<RawImage>();
         ui.vitalsEcg.raycastTarget = false;
 
-        ui.vitalsLabel = Txt(root, "Label", "VITALS", 15, new Color(0.62f, 0.58f, 0.54f), TextAnchor.LowerLeft, FontStyle.Bold);
+        ui.vitalsLabel = Txt(root, "Label", "VITALS", 17, Dim, TextAnchor.LowerLeft, FontStyle.Normal, true);
         ui.vitalsLabel.font = VitalsFont;
-        BL(ui.vitalsLabel.rectTransform, 146f, 66f, 140f, 24f);
-        ui.vitalsBpm = Txt(root, "BPM", "72 BPM", 15, new Color(0.85f, 0.2f, 0.16f), TextAnchor.LowerRight, FontStyle.Bold);
+        BL(ui.vitalsLabel.rectTransform, 146f, 62f, 90f, 26f);
+        ui.vitalsBpm = Txt(root, "BPM", "72 BPM", 17, new Color(0.90f, 0.24f, 0.19f), TextAnchor.LowerLeft, FontStyle.Normal, true);
         ui.vitalsBpm.font = VitalsFont;
-        BL(ui.vitalsBpm.rectTransform, 300f, 66f, 136f, 24f);
+        BL(ui.vitalsBpm.rectTransform, 222f, 62f, 110f, 26f);
 
         // health bar: track, "damage ghost" (shows what was just lost), fill with a highlight, segment marks, a frame
         Image track = Img(root, "HealthTrack", new Color(0.06f, 0.01f, 0.01f, 0.9f));
-        BL(track.rectTransform, 146f, 38f, 290f, 22f);
+        BL(track.rectTransform, 146f, 48f, 290f, 8f);
         Image ghost = Img(track.transform, "Ghost", new Color(0.95f, 0.62f, 0.35f, 0.75f));
         ui.hpGhost = ghost.rectTransform; FillRect(ui.hpGhost);
         Image fill = Img(track.transform, "Fill", new Color(0.62f, 0.04f, 0.04f, 1f));
@@ -660,27 +675,20 @@ public static class TLCUIFactory
         RectTransform sh = shine.rectTransform; sh.anchorMin = new Vector2(0f, 0.55f); sh.anchorMax = Vector2.one; sh.offsetMin = sh.offsetMax = Vector2.zero;
         Image dark = Img(fill.transform, "Shade", new Color(0f, 0f, 0f, 0.25f));
         RectTransform dk = dark.rectTransform; dk.anchorMin = Vector2.zero; dk.anchorMax = new Vector2(1f, 0.25f); dk.offsetMin = dk.offsetMax = Vector2.zero;
-        for (int i = 1; i < 10; i++)
-        {
-            Image tick = Img(track.transform, "Mark" + i, new Color(0f, 0f, 0f, 0.55f));
-            RectTransform tr = tick.rectTransform;
-            tr.anchorMin = new Vector2(i / 10f, 0f); tr.anchorMax = new Vector2(i / 10f, 1f); tr.pivot = new Vector2(0.5f, 0.5f);
-            tr.sizeDelta = new Vector2(2f, 0f); tr.anchoredPosition = Vector2.zero;
-        }
         ui.hpFrame = Img(track.transform, "Frame", new Color(0f, 0f, 0f, 0f));
         Stretch(ui.hpFrame.rectTransform);
-        Outline fo = ui.hpFrame.gameObject.AddComponent<Outline>(); fo.effectColor = new Color(0.75f, 0.68f, 0.6f, 0.35f); fo.effectDistance = new Vector2(1f, -1f);
-        ui.vitalsHp = Txt(track.transform, "Value", "100", 17, new Color(0.95f, 0.9f, 0.85f), TextAnchor.MiddleRight, FontStyle.Bold, true);
+        Outline fo = ui.hpFrame.gameObject.AddComponent<Outline>(); fo.effectColor = new Color(0.75f, 0.68f, 0.6f, 0.22f); fo.effectDistance = new Vector2(1f, -1f);
+        ui.vitalsHp = Txt(root, "Value", "100", 34, Bone, TextAnchor.LowerRight, FontStyle.Normal, true);
         ui.vitalsHp.font = VitalsFont;
-        Stretch(ui.vitalsHp.rectTransform); ui.vitalsHp.rectTransform.offsetMax = new Vector2(-8f, 0f);
+        BL(ui.vitalsHp.rectTransform, 336f, 56f, 100f, 46f);
 
         // stamina: thin pale bar, fades away when full
-        RectTransform st = BL(Make("Stamina", root), 146f, 16f, 290f, 14f);
+        RectTransform st = BL(Make("Stamina", root), 146f, 30f, 290f, 14f);
         ui.staminaGroup = st.gameObject.AddComponent<CanvasGroup>();
         Image sl = Img(st, "Label", new Color(0, 0, 0, 0));
         Stretch(sl.rectTransform);
         Image strack = Img(st, "Track", new Color(0.05f, 0.05f, 0.06f, 0.85f));
-        BL(strack.rectTransform, 0f, 3f, 290f, 7f);
+        BL(strack.rectTransform, 0f, 4f, 290f, 4f);
         Image sfill = Img(strack.transform, "Fill", new Color(0.78f, 0.82f, 0.86f, 0.95f));
         ui.stFill = sfill.rectTransform; FillRect(ui.stFill);
         Image sshine = Img(sfill.transform, "Shine", new Color(1f, 1f, 1f, 0.25f));
@@ -701,10 +709,11 @@ public static class TLCUIFactory
         root.sizeDelta = new Vector2(1300f, 60f); root.anchoredPosition = new Vector2(0f, 96f);
         ui.subtitleGroup = root.gameObject.AddComponent<CanvasGroup>();
         ui.subtitleGroup.alpha = 0f; ui.subtitleGroup.interactable = false; ui.subtitleGroup.blocksRaycasts = false;
-        ui.subtitleBack = Img(root, "Back", new Color(0f, 0f, 0f, 0.6f));
+        ui.subtitleBack = Img(root, "Back", new Color(0f, 0f, 0f, 0.8f));
+        ui.subtitleBack.sprite = Pic("Soft_Shade");
         ui.subtitleBack.rectTransform.anchorMin = ui.subtitleBack.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
         ui.subtitleBack.rectTransform.sizeDelta = new Vector2(600f, 52f);
-        ui.subtitleText = Txt(root, "Text", "", 27, new Color(0.96f, 0.93f, 0.88f), TextAnchor.MiddleCenter, FontStyle.Normal, true);
+        ui.subtitleText = Txt(root, "Text", "", 31, new Color(0.96f, 0.93f, 0.88f), TextAnchor.MiddleCenter, FontStyle.Normal, true);
         Stretch(ui.subtitleText.rectTransform);
     }
 
@@ -713,12 +722,12 @@ public static class TLCUIFactory
     {
         RectTransform p = Panel(panels, "ControlsPanel");
         ui.controlsPanel = p.gameObject;
-        const float W = 1100f, H = 760f;
+        const float W = 1100f, H = 852f;
         RectTransform win = Window(p, W, H);
-        Heading(win, "controls", "CONTROLS", 0f, 14f, W, 70f, 46);
+        Heading(win, "controls", "CONTROLS", 0f, 14f, W, 70f, 50);
         string[,] keys =
         {
-            { "W A S D", "Walk" }, { "SHIFT", "Run (uses stamina)" }, { "CTRL", "Crouch" }, { "MOUSE", "Look around" },
+            { "W A S D", "Walk" }, { "SHIFT", "Run (uses stamina)" }, { "CTRL", "Crouch" }, { "SPACE", "Jump" }, { "MOUSE", "Look around" }, { "Q", "Look behind you while you run" },
             { "E", "Use / open / pick up / hide" }, { "G", "Drop the item in your hand" }, { "F", "Headlamp on / off" },
             { "LEFT CLICK", "Taser (when you have it)" }, { "TAB", "Journal: objectives, items, notes, map" },
             { "ESC", "Pause menu: save, load, settings" }, { "F1", "This screen" },
@@ -726,17 +735,19 @@ public static class TLCUIFactory
         float y = 110f;
         for (int i = 0; i < keys.GetLength(0); i++)
         {
-            Image row = Img(win, "Row_" + i, i % 2 == 0 ? new Color(1f, 1f, 1f, 0.04f) : new Color(0f, 0f, 0f, 0f));
+            Image row = Img(win, "Row_" + i, i % 2 == 0 ? Gray : new Color(0f, 0f, 0f, 0f));
             Place(row.rectTransform, 80f, y, W - 160f, 44f);
-            Text k = Txt(row.transform, "Key", keys[i, 0], 22, Gold, TextAnchor.MiddleLeft, FontStyle.Bold);
+            Text k = Txt(row.transform, "Key", keys[i, 0], 25, Bone, TextAnchor.MiddleLeft);
             Place(k.rectTransform, 20f, 0f, 260f, 44f);
-            Text d = Txt(row.transform, "What", keys[i, 1], 22, Bone, TextAnchor.MiddleLeft);
+            Text d = Txt(row.transform, "What", keys[i, 1], 24, Dim, TextAnchor.MiddleLeft);
             Place(d.rectTransform, 300f, 0f, W - 160f - 320f, 44f);
+            if (keys[i, 0] == "F1") ui.controlsKeyRow = row.gameObject;
             y += 46f;
         }
-        Text tip = Txt(win, "Tip", "Hide in lockers when you hear him. A hidden player cannot be seen - unless he watched you hide.", 19, Dim, TextAnchor.MiddleCenter);
-        Place(tip.rectTransform, 40f, y + 8f, W - 80f, 30f);
-        ui.controlsContinue = WindowButton(win, "ContinueButton", "CONTINUE", (W - 300f) * 0.5f, H - 84f, 300f, 58f);
+        Text tip = Txt(win, "Tip", "Hide in lockers, under beds and tables when you hear him. A hidden player cannot be seen - unless he watched you hide.", 20, Dim, TextAnchor.MiddleLeft);
+        Place(tip.rectTransform, 100f, y + 8f, W - 140f, 30f);
+        ui.controlsContinue = Btn(win, "ContinueButton", "CONTINUE", 30, out _, true);
+        Place((RectTransform)ui.controlsContinue.transform, 40f, H - 78f, 300f, 52f);
     }
 
     // ------------------------------------------------------------------ objective + toasts (top-right)
@@ -744,33 +755,42 @@ public static class TLCUIFactory
     {
         RectTransform tr = Make("TopRight", t);
         tr.anchorMin = tr.anchorMax = new Vector2(1f, 1f); tr.pivot = new Vector2(1f, 1f);
-        tr.anchoredPosition = new Vector2(-24f, -24f); tr.sizeDelta = new Vector2(470f, 1000f);
+        tr.anchoredPosition = new Vector2(-24f, -24f); tr.sizeDelta = new Vector2(600f, 1000f);
         VerticalLayoutGroup v = tr.gameObject.AddComponent<VerticalLayoutGroup>();
         v.spacing = 14f; v.childAlignment = TextAnchor.UpperRight;
         v.childControlWidth = true; v.childControlHeight = true; v.childForceExpandWidth = true; v.childForceExpandHeight = false;
         ui.topRight = tr;
 
-        Image obj = Img(tr, "ObjectivePanel", new Color(0f, 0f, 0f, 0.74f));
+        // (wider than its words: the shade is soft on the left, and white walls in the light of the headlamp swallowed the first word)
+        Image obj = Img(tr, "ObjectivePanel", new Color(0f, 0f, 0f, 0.94f));
+        obj.sprite = Pic("Side_Shade");
         VerticalLayoutGroup ov = obj.gameObject.AddComponent<VerticalLayoutGroup>();
-        ov.padding = new RectOffset(16, 8, 6, 8); ov.spacing = 2f;
+        ov.padding = new RectOffset(190, 18, 12, 14); ov.spacing = 1f;
         ov.childControlWidth = true; ov.childControlHeight = true; ov.childForceExpandWidth = true; ov.childForceExpandHeight = false;
-        Image accent = Edge(obj.transform, "Accent", Red, new Vector2(0, 0), new Vector2(0, 1), new Vector2(4, 0), new Vector2(2, 0));
+        Image accent = Edge(obj.transform, "Accent", Blood, new Vector2(1, 0), new Vector2(1, 1), new Vector2(3, 0), new Vector2(-1.5f, 0));
         accent.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
         ui.objectivePanel = obj.gameObject;
-        ui.objHeader = Txt(obj.transform, "Header", "OBJECTIVE", 18, Blood, TextAnchor.UpperLeft, FontStyle.Bold);
-        ui.objBody = Txt(obj.transform, "Objective", "Survive.", 21, Bone);
-        ui.objKeys = Txt(obj.transform, "Keys", "TAB  Journal      ESC  Menu", 19, Dim);
+        ui.objHeader = Txt(obj.transform, "Header", "OBJECTIVE", 19, Blood, TextAnchor.UpperRight, FontStyle.Normal, true);
+        ui.objBody = Txt(obj.transform, "Objective", "Survive.", 25, Bone, TextAnchor.UpperRight, FontStyle.Normal, true);
+        ui.objKeys = Txt(obj.transform, "Keys", "TAB  journal      ESC  menu", 19, Dim, TextAnchor.UpperRight, FontStyle.Normal, true);
 
-        Image toast = Img(tr, "ToastTemplate", PanelBg);
+        Image toast = Img(tr, "ToastTemplate", new Color(0f, 0f, 0f, 0.80f));
+        toast.sprite = Pic("Side_Shade");
         toast.gameObject.AddComponent<CanvasGroup>();
         VerticalLayoutGroup tv = toast.gameObject.AddComponent<VerticalLayoutGroup>();
-        tv.padding = new RectOffset(16, 8, 6, 8); tv.spacing = 2f;
+        tv.padding = new RectOffset(190, 18, 9, 11); tv.spacing = 1f;
         tv.childControlWidth = true; tv.childControlHeight = true; tv.childForceExpandWidth = true; tv.childForceExpandHeight = false;
-        Image stripe = Edge(toast.transform, "Stripe", Red, new Vector2(0, 0), new Vector2(0, 1), new Vector2(4, 0), new Vector2(2, 0));
+        Image stripe = Edge(toast.transform, "Stripe", Blood, new Vector2(1, 0), new Vector2(1, 1), new Vector2(3, 0), new Vector2(-1.5f, 0));
         stripe.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
         TLCRefs refs = toast.gameObject.AddComponent<TLCRefs>();
-        refs.texts = new[] { Txt(toast.transform, "Title", "TITLE", 18, Blood, TextAnchor.UpperLeft, FontStyle.Bold), Txt(toast.transform, "Text", "Text", 21, Bone) };
-        refs.images = new[] { stripe };
+        refs.texts = new[] { Txt(toast.transform, "Title", "TITLE", 19, Blood, TextAnchor.UpperRight, FontStyle.Normal, true), Txt(toast.transform, "Text", "Text", 24, Bone, TextAnchor.UpperRight, FontStyle.Normal, true) };
+        Image photo = Img(toast.transform, "Picture", Color.white);       // the photograph of an achievement
+        photo.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+        photo.rectTransform.anchorMin = photo.rectTransform.anchorMax = photo.rectTransform.pivot = new Vector2(0f, 0.5f);
+        photo.rectTransform.sizeDelta = new Vector2(104f, 104f); photo.rectTransform.anchoredPosition = new Vector2(130f, 0f);
+        photo.gameObject.SetActive(false);
+        toast.gameObject.AddComponent<LayoutElement>();
+        refs.images = new[] { stripe, photo };
         toast.gameObject.SetActive(false);
         ui.toastTemplate = toast.gameObject;
     }
@@ -790,15 +810,32 @@ public static class TLCUIFactory
     {
         RectTransform p = Panel(panels, "PausePanel");
         ui.pausePanel = p.gameObject;
-        const float W = 560f, H = 820f;
-        RectTransform win = Window(p, W, H);
-        Heading(win, "paused", "PAUSED", 0f, 20f, W, 80f, 64);
-        string[] labels = { "RESUME", "SAVE GAME", "LOAD GAME", "JOURNAL", "ACHIEVEMENTS", "SETTINGS", "MAIN MENU", "QUIT GAME" };
+        Image dim = Img(p, "Dim", new Color(0f, 0f, 0f, 0.42f), true);
+        Stretch(dim.rectTransform);
+        Image shade = Img(p, "Shade", new Color(1f, 1f, 1f, 0.96f));
+        shade.sprite = Pic("Menu_Shade");
+        Stretch(shade.rectTransform);
+        RectTransform win = Make("Window", p);
+        win.anchorMin = new Vector2(0f, 0f); win.anchorMax = new Vector2(0f, 1f); win.pivot = new Vector2(0f, 0.5f);
+        win.sizeDelta = new Vector2(900f, 0f); win.anchoredPosition = new Vector2(125f, 0f);
+
+        Text title = Txt(win, "Title", "PAUSED", 92, Bone, TextAnchor.LowerLeft, FontStyle.Normal, true);
+        title.horizontalOverflow = HorizontalWrapMode.Overflow;
+        Place(title.rectTransform, 0f, 96f, 700f, 120f);
+        Image red = Img(win, "LineRed", Blood); Place(red.rectTransform, 4f, 224f, 72f, 3f);
+        Image line = Img(win, "Line", new Color(1f, 1f, 1f, 0.16f)); Place(line.rectTransform, 76f, 225f, 480f, 1.5f);
+        ui.pauseObjective = Txt(win, "Objective", "", 25, Dim, TextAnchor.UpperLeft, FontStyle.Normal, true);
+        Place(ui.pauseObjective.rectTransform, 4f, 242f, 620f, 80f);
+
+        string[] labels = { "RESUME", "SAVE GAME", "LOAD GAME", "JOURNAL", "ACHIEVEMENTS", "OPTIONS", "MAIN MENU", "QUIT" };
         ui.pauseButtons = new Button[labels.Length];
         for (int i = 0; i < labels.Length; i++)
-            ui.pauseButtons[i] = WindowButton(win, "Button_" + labels[i].Replace(' ', '_'), labels[i], 80f, 120f + i * 68f, W - 160f, 58f);
-        ui.pauseObjective = Txt(win, "Objective", "", 19, Dim);
-        Place(ui.pauseObjective.rectTransform, 30f, H - 66f, W - 60f, 56f);
+        {
+            ui.pauseButtons[i] = Btn(win, "Button_" + labels[i].Replace(' ', '_'), labels[i], 40, out Text l, true);
+            l.gameObject.AddComponent<Shadow>().effectColor = new Color(0f, 0f, 0f, 0.8f);
+            Place((RectTransform)ui.pauseButtons[i].transform, -12f, 372f + i * 66f, 560f, 58f);
+            ui.pauseButtons[i].GetComponent<TLCButtonFX>().step = 20f;
+        }
     }
 
     // ------------------------------------------------------------------ save / load
@@ -808,8 +845,8 @@ public static class TLCUIFactory
         ui.slotsPanel = p.gameObject;
         const float W = 1000f, H = 760f;
         RectTransform win = Window(p, W, H);
-        ui.headingSave = Heading(win, "save_game", "SAVE GAME", 0f, 20f, W, 70f, 46);
-        ui.headingLoad = Heading(win, "load_game", "LOAD GAME", 0f, 20f, W, 70f, 46);
+        ui.headingSave = Heading(win, "save_game", "SAVE GAME", 0f, 20f, W, 70f, 50);
+        ui.headingLoad = Heading(win, "load_game", "LOAD GAME", 0f, 20f, W, 70f, 50);
 
         RectTransform list = Make("Slots", win);
         Place(list, 40f, 110f, W - 80f, 430f);
@@ -822,9 +859,9 @@ public static class TLCUIFactory
             TLCCard card = Card(list, s == 0 ? "Slot_Autosave" : "Slot_" + s);
             RectTransform row = card.GetComponent<RectTransform>();
             row.sizeDelta = new Vector2(0f, 92f);
-            Image badgeBg = Img(row, "Badge", new Color(0f, 0f, 0f, 0.82f));
+            Image badgeBg = Img(row, "Badge", new Color(0f, 0f, 0f, 0f));
             Place(badgeBg.rectTransform, 22f, 16f, 60f, 60f);
-            Text badge = Txt(badgeBg.transform, "Number", s == 0 ? "A" : s.ToString(), 34, Blood, TextAnchor.MiddleCenter, FontStyle.Bold);
+            Text badge = Txt(badgeBg.transform, "Number", s == 0 ? "A" : s.ToString(), 44, Blood, TextAnchor.MiddleCenter);
             Stretch(badge.rectTransform);
             Text label = Txt(row, "Label", "Empty slot", 30, Bone, TextAnchor.UpperLeft, FontStyle.Bold);
             Place(label.rectTransform, 100f, 8f, 600f, 36f);
@@ -838,8 +875,8 @@ public static class TLCUIFactory
         }
         ui.slotsNote = Txt(win, "Note", "Loading discards anything you have not saved.", 19, Dim);
         Place(ui.slotsNote.rectTransform, 40f, 560f, W - 80f, 30f);
-        ui.slotsMessage = Txt(win, "Message", "", 24, Bone, TextAnchor.MiddleCenter);
-        Place(ui.slotsMessage.rectTransform, 30f, H - 150f, W - 60f, 60f);
+        ui.slotsMessage = Txt(win, "Message", "", 24, Gold, TextAnchor.MiddleRight);
+        Place(ui.slotsMessage.rectTransform, 320f, H - 84f, W - 360f, 60f);
         ui.slotsBack = BackButton(win, W, H);
     }
 
@@ -848,9 +885,9 @@ public static class TLCUIFactory
     {
         RectTransform p = Panel(panels, "SettingsPanel");
         ui.settingsPanel = p.gameObject;
-        const float W = 900f, H = 1010f;
+        const float W = 900f, H = 950f;
         RectTransform win = Window(p, W, H);
-        Heading(win, "settings", "SETTINGS", 0f, 14f, W, 70f, 46);
+        Heading(win, "settings", "OPTIONS", 0f, 14f, W, 70f, 50);
         string[] names = { "Master Volume", "Brightness", "Camera Effects (head-bob)", "Mouse Sensitivity" };
         float x = 60f, y = 100f, lw = 300f, sw = W - 120f - lw - 110f;
         ui.settingRows = new TLCCanvas.SettingRow[names.Length];
@@ -871,7 +908,7 @@ public static class TLCUIFactory
         Text gHead = Txt(win, "GraphicsHeading", "GRAPHICS", 28, Blood, TextAnchor.MiddleLeft, FontStyle.Bold);
         Place(gHead.rectTransform, x - 10f, y + 2f, 400f, 40f);
         y += 48f;
-        string[] gNames = { "Graphics Quality", "FPS Limit", "VSync", "Display Mode", "Resolution" };
+        string[] gNames = { "Graphics Quality", "FPS Limit", "VSync", "Display Mode", "Resolution", "Subtitles" };
         ui.graphicsRows = new TLCCanvas.OptionRow[gNames.Length];
         float rowW = lw + sw + 140f;
         for (int i = 0; i < gNames.Length; i++)
@@ -880,22 +917,22 @@ public static class TLCUIFactory
             Place((RectTransform)card.transform, x - 20f, y - 8f, rowW, 58f);
             Text label = Txt(card.transform, "Label", gNames[i], 24, Bone, TextAnchor.MiddleLeft);
             Place(label.rectTransform, 20f, 8f, lw, 40f);
-            Button prev = Btn(card.transform, "Prev", "<", 26, out _);
+            Button prev = Btn(card.transform, "Prev", "<", 30, out _);
             Place((RectTransform)prev.transform, 20f + lw, 6f, 56f, 44f);
             Text value = Txt(card.transform, "Value", "", 23, Gold, TextAnchor.MiddleCenter);
             Place(value.rectTransform, 20f + lw + 62f, 8f, rowW - lw - 20f - 62f * 2f - 20f, 40f);
-            Button next = Btn(card.transform, "Next", ">", 26, out _);
+            Button next = Btn(card.transform, "Next", ">", 30, out _);
             Place((RectTransform)next.transform, rowW - 20f - 56f, 6f, 56f, 44f);
             ui.graphicsRows[i] = new TLCCanvas.OptionRow { label = label, value = value, prev = prev, next = next };
             y += 64f;
         }
-        ui.graphicsInfo = Txt(win, "GraphicsInfo", "", 17, Dim, TextAnchor.MiddleCenter);
-        Place(ui.graphicsInfo.rectTransform, 30f, y - 4f, W - 60f, 28f);
+        ui.graphicsInfo = Txt(win, "GraphicsInfo", "", 19, Dim, TextAnchor.MiddleLeft);
+        Place(ui.graphicsInfo.rectTransform, 40f, y - 4f, W - 80f, 28f);
         y += 30f;
 
-        ui.settingsReset = WindowButton(win, "ResetButton", "RESET DEFAULTS", (W - 300f) * 0.5f, y + 6f, 300f, 52f);
-        Text info = Txt(win, "Info", "Settings are saved automatically.  AUTO quality adjusts itself if the game runs slowly.", 18, Dim, TextAnchor.MiddleCenter);
-        Place(info.rectTransform, 40f, y + 62f, W - 80f, 28f);
+        ui.settingsReset = WindowButton(win, "ResetButton", "RESET TO DEFAULT", W - 340f, H - 78f, 300f, 50f, 26);
+        Text info = Txt(win, "Info", "Settings are saved automatically.  AUTO quality adjusts itself if the game runs slowly.", 19, Dim, TextAnchor.MiddleLeft);
+        Place(info.rectTransform, 40f, y + 6f, W - 80f, 28f);
         ui.settingsBack = BackButton(win, W, H);
     }
 
@@ -906,34 +943,36 @@ public static class TLCUIFactory
         ui.achievementsPanel = p.gameObject;
         const float W = 1240f, H = 900f;
         RectTransform win = Window(p, W, H);
-        Heading(win, "achievements", "ACHIEVEMENTS", 0f, 16f, W, 70f, 46);
-        ui.achSummary = Txt(win, "Summary", "", 21, Bone, TextAnchor.MiddleCenter);
-        Place(ui.achSummary.rectTransform, 0f, 82f, W, 30f);
-        Image barBg = Img(win, "ProgressBar", new Color(0f, 0f, 0f, 0.82f));
-        Place(barBg.rectTransform, W * 0.5f - 220f, 118f, 440f, 6f);
-        Image fill = Img(barBg.transform, "Fill", new Color(1f, 0.62f, 0.2f, 1f));
+        Heading(win, "achievements", "ACHIEVEMENTS", 0f, 16f, W, 70f, 50);
+        ui.achSummary = Txt(win, "Summary", "", 24, Dim, TextAnchor.LowerRight);
+        Place(ui.achSummary.rectTransform, W * 0.4f, 40f, W * 0.6f - 40f, 40f);
+        Image barBg = Img(win, "ProgressBar", new Color(1f, 1f, 1f, 0f));
+        Place(barBg.rectTransform, 40f, 84f, W - 80f, 3f);
+        Image fill = Img(barBg.transform, "Fill", Blood);
         fill.rectTransform.anchorMin = Vector2.zero; fill.rectTransform.anchorMax = new Vector2(0.5f, 1f);
         fill.rectTransform.offsetMin = fill.rectTransform.offsetMax = Vector2.zero;
         ui.achBarFill = fill.rectTransform;
-
         float vwid = W - 60f, colW = (vwid - 34f) * 0.5f;
-        Scroll(win, "List", 30f, 142f, vwid, H - 242f, out RectTransform content, 2, new Vector2(colW, 92f));
+        Scroll(win, "List", 40f, 112f, vwid - 20f, H - 212f, out RectTransform content, 2, new Vector2(colW - 8f, 112f));
         ui.achContent = content;
 
         TLCCard cell = Card(content, "AchievementTemplate");
         RectTransform c = (RectTransform)cell.transform;
         TLCRefs refs = cell.gameObject.AddComponent<TLCRefs>();
-        Text title = Txt(c, "Title", "Title", 23, Bone, TextAnchor.UpperLeft, FontStyle.Bold); Place(title.rectTransform, 22f, 8f, colW - 150f, 32f);
-        Text chip = Txt(c, "State", "LOCKED", 14, Dim, TextAnchor.MiddleRight, FontStyle.Bold); Place(chip.rectTransform, colW - 130f, 12f, 116f, 22f);
-        Text desc = Txt(c, "Description", "", 18, Dim); Place(desc.rectTransform, 22f, 42f, colW - 194f, 46f);
+        Image pic = Img(c, "Picture", Color.white); Place(pic.rectTransform, 3f, 0f, 112f, 112f);      // a photograph of the thing (Resources/Achievements)
+        pic.preserveAspect = true;
+        colW -= 8f;
+        Text title = Txt(c, "Title", "Title", 28, Bone); Place(title.rectTransform, 132f, 9f, colW - 150f, 36f);
+        Text desc = Txt(c, "Description", "", 20, Dim); Place(desc.rectTransform, 132f, 45f, colW - 150f, 30f);
         desc.verticalOverflow = VerticalWrapMode.Truncate;
-        Text date = Txt(c, "Date", "", 16, Dim, TextAnchor.MiddleRight); Place(date.rectTransform, colW - 150f, 62f, 136f, 24f);
-        Image pb = Img(c, "ProgressBar", new Color(0f, 0f, 0f, 0.82f)); Place(pb.rectTransform, colW - 150f, 74f, 134f, 8f);
-        Image pf = Img(pb.transform, "Fill", new Color(0.78f, 0.30f, 0.12f, 1f));
+        Text chip = Txt(c, "State", "LOCKED", 17, Dim, TextAnchor.MiddleLeft); Place(chip.rectTransform, 132f, 78f, 120f, 24f);
+        Text date = Txt(c, "Date", "", 17, Dim, TextAnchor.MiddleRight); Place(date.rectTransform, colW - 170f, 78f, 154f, 24f);
+        Image pb = Img(c, "ProgressBar", new Color(1f, 1f, 1f, 0.14f)); Place(pb.rectTransform, 232f, 89f, colW - 332f, 3f);
+        Image pf = Img(pb.transform, "Fill", Blood);
         pf.rectTransform.anchorMin = Vector2.zero; pf.rectTransform.anchorMax = new Vector2(0.5f, 1f); pf.rectTransform.offsetMin = pf.rectTransform.offsetMax = Vector2.zero;
-        Text pt = Txt(c, "ProgressText", "", 16, Dim, TextAnchor.MiddleRight); Place(pt.rectTransform, colW - 150f, 46f, 134f, 24f);
+        Text pt = Txt(c, "ProgressText", "", 18, Dim, TextAnchor.MiddleRight); Place(pt.rectTransform, colW - 90f, 78f, 74f, 24f);
         refs.texts = new[] { title, chip, desc, date, pt };
-        refs.images = new[] { pb };
+        refs.images = new[] { pb, pic };
         refs.rects = new[] { pf.rectTransform };
         refs.card = cell;
         cell.gameObject.SetActive(false);
@@ -948,15 +987,15 @@ public static class TLCUIFactory
         ui.journalPanel = p.gameObject;
         const float W = 1400f, H = 900f;
         RectTransform win = Window(p, W, H);
-        Heading(win, "journal", "JOURNAL", 0f, 14f, W, 70f, 46);
-        string[] tabs = { "OBJECTIVES", "ITEMS", "NOTES", "STATISTICS", "MAP" };
-        float tw = 250f, tx = (W - tabs.Length * (tw + 10f)) * 0.5f;
+        Heading(win, "journal", "JOURNAL", 0f, 10f, W, 70f, 50);
+        string[] tabs = { "OBJECTIVES", "ITEMS", "NOTES", "STATISTICS", "MAP", "HIS CARDS" };
+        float tw = 210f, tx = (W - tabs.Length * (tw + 10f)) * 0.5f;
         ui.journalTabs = new Button[tabs.Length];
         for (int i = 0; i < tabs.Length; i++)
-            ui.journalTabs[i] = WindowButton(win, "Tab_" + tabs[i], tabs[i], tx + i * (tw + 10f), 90f, tw, 48f, 22);
+            ui.journalTabs[i] = WindowButton(win, "Tab_" + tabs[i], tabs[i], tx + i * (tw + 10f), 92f, tw, 48f, 26);
 
         float bx = 40f, by = 160f, bw = W - 80f, bh = H - 260f;
-        ui.journalPages = new GameObject[5];
+        ui.journalPages = new GameObject[6];
 
         // objectives
         RectTransform po = Make("Page_Objectives", win); Place(po, bx, by, bw, bh);
@@ -967,7 +1006,7 @@ public static class TLCUIFactory
         orow.gameObject.AddComponent<LayoutElement>().preferredHeight = 46f;
         TLCRefs orefs = orow.gameObject.AddComponent<TLCRefs>();
         Text ost = Txt(orow.transform, "State", "OPEN", 18, Blood, TextAnchor.MiddleLeft, FontStyle.Bold);
-        ost.rectTransform.anchorMin = new Vector2(0f, 0f); ost.rectTransform.anchorMax = new Vector2(0f, 1f); ost.rectTransform.pivot = new Vector2(0f, 0.5f);
+        ost.fontSize = 20; ost.rectTransform.anchorMin = new Vector2(0f, 0f); ost.rectTransform.anchorMax = new Vector2(0f, 1f); ost.rectTransform.pivot = new Vector2(0f, 0.5f);
         ost.rectTransform.sizeDelta = new Vector2(110f, 0f); ost.rectTransform.anchoredPosition = new Vector2(16f, 0f);
         Text otx = Txt(orow.transform, "Title", "", 24, Bone, TextAnchor.MiddleLeft);
         Stretch(otx.rectTransform); otx.rectTransform.offsetMin = new Vector2(130f, 0f); otx.rectTransform.offsetMax = new Vector2(-16f, 0f);
@@ -1004,20 +1043,35 @@ public static class TLCUIFactory
         ui.mapColumns = new Text[3];
         for (int i = 0; i < 3; i++)
         {
-            Image col = Img(pm, "Floor_" + i, new Color(0f, 0f, 0f, 0.45f));
+            Image col = Img(pm, "Floor_" + i, CardBg);
             Place(col.rectTransform, i * (cw + 20f), 0f, cw, bh - 50f);
-            Image bar = Img(col.transform, "Bar", Red);
-            Place(bar.rectTransform, 0f, 0f, cw, 4f);
+            Image bar = Img(col.transform, "Bar", Rust);
+            Place(bar.rectTransform, 0f, 0f, cw, 2f);
             Text head = Txt(col.transform, "Title", floors[i], 24, Blood, TextAnchor.UpperLeft, FontStyle.Bold);
             Place(head.rectTransform, 18f, 14f, cw - 36f, 34f);
-            ui.mapColumns[i] = Txt(col.transform, "Rooms", "", 21, Bone);
+            ui.mapColumns[i] = Txt(col.transform, "Rooms", "", 23, Bone);
             Place(ui.mapColumns[i].rectTransform, 18f, 58f, cw - 36f, bh - 120f);
         }
         ui.mapLegend = Txt(pm, "Legend", "", 18, Dim);
         Place(ui.mapLegend.rectTransform, 0f, bh - 40f, bw, 34f);
 
+        // the joker's cards: the hand on the right, the chosen one big on the left
+        RectTransform pk = Make("Page_Cards", win); Place(pk, bx, by, bw, bh);
+        ui.journalPages[5] = pk.gameObject;
+        RawImage big = Make("BigCard", pk).gameObject.AddComponent<RawImage>(); big.raycastTarget = false; Place(big.rectTransform, 20f, 0f, 414f, 580f); ui.jCardBig = big;
+        ui.jCardName = Txt(pk, "CardName", "", 26, Bone, TextAnchor.UpperCenter); Place(ui.jCardName.rectTransform, 0f, 590f, 454f, 36f);
+        ui.jCardSlots = new RawImage[JokerCards.Count]; ui.jCardButtons = new Button[JokerCards.Count];
+        const float kw = 134f, kh = 187.6f, gx = 22f, gy = 16f; float kx = bw - 5f * kw - 4f * gx - 24f;
+        for (int i = 0; i < JokerCards.Count; i++)
+        {
+            RawImage k = Make("Card_" + (i + 1), pk).gameObject.AddComponent<RawImage>(); Place(k.rectTransform, kx + (i % 5) * (kw + gx), (i / 5) * (kh + gy), kw, kh);
+            Button b = k.gameObject.AddComponent<Button>(); b.targetGraphic = k; ColorBlock cb = b.colors; cb.normalColor = new Color(0.80f, 0.78f, 0.76f); cb.highlightedColor = Color.white; cb.selectedColor = Color.white; cb.pressedColor = new Color(0.7f, 0.65f, 0.6f); cb.disabledColor = new Color(0.30f, 0.28f, 0.27f, 0.55f); cb.fadeDuration = 0.12f; b.colors = cb;
+            ui.jCardSlots[i] = k; ui.jCardButtons[i] = b;
+        }
+        ui.jCardHint = Txt(pk, "CardHint", "", 20, Dim, TextAnchor.UpperCenter); Place(ui.jCardHint.rectTransform, kx, 3f * (kh + gy) + 4f, 5f * kw + 4f * gx, 30f);
+
         Text close = Txt(win, "CloseHint", "TAB  close", 19, Dim);
-        Place(close.rectTransform, 40f, H - 70f, 420f, 40f);
+        Place(close.rectTransform, W - 240f, H - 68f, 200f, 34f); close.alignment = TextAnchor.MiddleRight;
         ui.journalBack = BackButton(win, W, H);
     }
 
@@ -1025,7 +1079,7 @@ public static class TLCUIFactory
                                            out Text empty, out Text heading, out Text body, out Text foot)
     {
         Scroll(page, "List", 0f, 50f, 440f, bh - 50f, out content, 0, default, 6f);
-        Button b = Btn(content, "EntryTemplate", "Entry", 21, out _, true);
+        Button b = Btn(content, "EntryTemplate", "Entry", 24, out _, true);
         b.gameObject.AddComponent<LayoutElement>().preferredHeight = 42f;
         b.gameObject.SetActive(false);
         template = b.gameObject;
@@ -1064,12 +1118,12 @@ public static class TLCUIFactory
         ui.confirmPanel = p.gameObject;
         const float W = 700f, H = 300f;
         RectTransform win = Window(p, W, H);
-        ui.confirmQuestion = Txt(win, "Question", "", 30, Bone, TextAnchor.MiddleCenter, FontStyle.Bold);
-        Place(ui.confirmQuestion.rectTransform, 0f, 30f, W, 60f);
-        ui.confirmInfo = Txt(win, "Info", "", 24, Bone, TextAnchor.MiddleCenter);
+        ui.confirmQuestion = Txt(win, "Question", "", 42, Bone, TextAnchor.MiddleCenter);
+        Place(ui.confirmQuestion.rectTransform, 0f, 34f, W, 60f);
+        ui.confirmInfo = Txt(win, "Info", "", 24, Dim, TextAnchor.MiddleCenter);
         Place(ui.confirmInfo.rectTransform, 40f, 100f, W - 80f, 60f);
-        ui.confirmYes = WindowButton(win, "YesButton", "YES", 80f, H - 100f, 240f, 60f);
-        ui.confirmNo = WindowButton(win, "NoButton", "NO", W - 320f, H - 100f, 240f, 60f);
+        ui.confirmYes = WindowButton(win, "YesButton", "YES", 80f, H - 100f, 240f, 60f, 32);
+        ui.confirmNo = WindowButton(win, "NoButton", "NO", W - 320f, H - 100f, 240f, 60f, 32);
     }
 
     // ------------------------------------------------------------------ ending summary
@@ -1080,18 +1134,19 @@ public static class TLCUIFactory
         ui.summaryPanel = bg.gameObject;
         RectTransform c = Make("Content", bg.transform);
         Center(c, 0f, 0f, 1300f, 1080f);
-        ui.sumTitle = Txt(c, "Title", "", 64, Blood, TextAnchor.MiddleCenter, FontStyle.Bold); Place(ui.sumTitle.rectTransform, 0f, 50f, 1300f, 80f);
-        ui.sumTagline = Txt(c, "Tagline", "", 24, Bone, TextAnchor.MiddleCenter, FontStyle.Italic); Place(ui.sumTagline.rectTransform, 0f, 130f, 1300f, 40f);
-        ui.sumDesc = Txt(c, "Description", "", 24, Bone, TextAnchor.MiddleCenter); Place(ui.sumDesc.rectTransform, 60f, 185f, 1180f, 110f);
-        ui.sumReason = Txt(c, "Reason", "", 19, Dim, TextAnchor.MiddleCenter); Place(ui.sumReason.rectTransform, 60f, 295f, 1180f, 40f);
+        ui.sumTitle = Txt(c, "Title", "", 104, Bone, TextAnchor.MiddleCenter); Place(ui.sumTitle.rectTransform, 0f, 40f, 1300f, 120f);
+        Image sl = Img(c, "Line", Rust); Place(sl.rectTransform, 500f, 168f, 300f, 2f);
+        ui.sumTagline = Txt(c, "Tagline", "", 30, Blood, TextAnchor.MiddleCenter); Place(ui.sumTagline.rectTransform, 0f, 178f, 1300f, 44f);
+        ui.sumDesc = Txt(c, "Description", "", 25, Bone, TextAnchor.UpperCenter); Place(ui.sumDesc.rectTransform, 30f, 230f, 1240f, 104f);
+        ui.sumReason = Txt(c, "Reason", "", 20, Dim, TextAnchor.MiddleCenter); Place(ui.sumReason.rectTransform, 60f, 336f, 1180f, 34f);
         RectTransform rows = Make("Statistics", c);
-        Place(rows, 270f, 355f, 760f, 480f);
+        Place(rows, 270f, 386f, 760f, 480f);
         VerticalLayoutGroup v = rows.gameObject.AddComponent<VerticalLayoutGroup>();
-        v.spacing = 3f; v.childControlWidth = true; v.childControlHeight = true; v.childForceExpandWidth = true; v.childForceExpandHeight = false;
+        v.spacing = 2f; v.childControlWidth = true; v.childControlHeight = true; v.childForceExpandWidth = true; v.childForceExpandHeight = false;
         ui.sumRows = rows;
-        ui.sumRowTemplate = StatRow(rows, "RowTemplate", 340f, 40f);
-        ui.sumNewAch = Txt(c, "NewAchievements", "", 24, Gold, TextAnchor.MiddleCenter); Place(ui.sumNewAch.rectTransform, 0f, 840f, 1300f, 40f);
-        ui.sumContinue = Btn(bg.transform, "ContinueButton", "CONTINUE", 26, out _);
+        ui.sumRowTemplate = StatRow(rows, "RowTemplate", 340f, 37f);
+        ui.sumNewAch = Txt(c, "NewAchievements", "", 21, Gold, TextAnchor.UpperCenter); Place(ui.sumNewAch.rectTransform, 150f, 832f, 1000f, 84f);
+        ui.sumContinue = Btn(bg.transform, "ContinueButton", "CONTINUE", 32, out _);
         RectTransform br = (RectTransform)ui.sumContinue.transform;
         br.anchorMin = br.anchorMax = new Vector2(0.5f, 0f); br.pivot = new Vector2(0.5f, 0f); br.sizeDelta = new Vector2(340f, 62f); br.anchoredPosition = new Vector2(0f, 38f);
     }
@@ -1101,29 +1156,39 @@ public static class TLCUIFactory
     {
         RectTransform root = Panel(t, "Keypad");
         ui.keypadPanel = root.gameObject;
-        const float s = 1.35f, W = 300f * s, H = 500f * s;
-        Image panel = Img(root, "Panel", new Color(0.07f, 0.07f, 0.08f, 0.97f), true);
+        Image dim = Img(root, "Dim", new Color(0f, 0f, 0f, 0.55f), true);
+        Stretch(dim.rectTransform);
+        // a real machine: a worn steel plate, a small orange display, rubber keys
+        const float W = 432f, H = 720f;
+        Image panel = Img(root, "Panel", Color.white, true);
+        panel.sprite = Pic("Pad_Plate");
         Center(panel.rectTransform, 0f, 0f, W, H);
         RectTransform pr = panel.rectTransform;
-        Text title = Txt(pr, "Title", "SECURITY KEYPAD", Mathf.RoundToInt(14 * s), new Color(0.75f, 0.75f, 0.75f), TextAnchor.MiddleCenter, FontStyle.Bold);
-        Place(title.rectTransform, 0f, 8f * s, W, 24f * s);
-        Image disp = Img(pr, "Display", new Color(0.02f, 0.03f, 0.03f, 1f));
-        Place(disp.rectTransform, 25f * s, 40f * s, 250f * s, 60f * s);
-        ui.keypadDisplay = Txt(disp.transform, "Text", "_ _ _ _", Mathf.RoundToInt(34 * s), Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
+        Image disp = Img(pr, "Display", Color.white);
+        disp.sprite = Pic("Pad_Glass");
+        Place(disp.rectTransform, 46f, 62f, 340f, 92f);
+        ui.keypadDisplay = Txt(disp.transform, "Text", "_ _ _ _", 46, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
         Stretch(ui.keypadDisplay.rectTransform);
         string[] labels = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "ENT" };
         ui.keypadButtons = new Button[labels.Length];
-        const float bw = 76f, bh = 64f, gap = 11f, left = 25f, top = 116f;
+        const float bw = 104f, bh = 96f, gap = 14f, left = 46f, top = 184f;
         for (int i = 0; i < labels.Length; i++)
         {
             int row = i / 3, col = i % 3;
             bool special = labels[i] == "C" || labels[i] == "ENT";
-            Button b = Btn(pr, "Key_" + labels[i], labels[i], Mathf.RoundToInt((special ? 18 : 26) * s), out _);
-            Place((RectTransform)b.transform, (left + col * (bw + gap)) * s, (top + row * (bh + gap)) * s, bw * s, bh * s);
+            Button b = Btn(pr, "Key_" + labels[i], labels[i], special ? 25 : 40, out Text face);
+            face.color = labels[i] == "C" ? new Color(0.72f, 0.16f, 0.1f) : labels[i] == "ENT" ? new Color(0.42f, 0.62f, 0.36f) : new Color(0.78f, 0.75f, 0.69f);
+            Place((RectTransform)b.transform, left + col * (bw + gap), top + row * (bh + gap), bw, bh);
+            Plate(b, 1f);
+            ColorBlock cb = b.colors;
+            cb.normalColor = cb.selectedColor = new Color(0.8f, 0.8f, 0.8f, 1f); cb.highlightedColor = Color.white; cb.pressedColor = new Color(0.42f, 0.4f, 0.38f, 1f);
+            b.colors = cb;
+            ((Image)b.targetGraphic).sprite = Pic("Pad_Key");
             ui.keypadButtons[i] = b;
         }
-        ui.keypadExit = Btn(pr, "ExitButton", "EXIT", Mathf.RoundToInt(18 * s), out _);
-        Place((RectTransform)ui.keypadExit.transform, 25f * s, 428f * s, 250f * s, 48f * s);
+        ui.keypadExit = Btn(pr, "ExitButton", "STEP BACK", 21, out _);
+        Plate(ui.keypadExit, 0.02f);
+        Place((RectTransform)ui.keypadExit.transform, 116f, 640f, 200f, 44f);
     }
 
     // ------------------------------------------------------------------ death message
@@ -1132,7 +1197,7 @@ public static class TLCUIFactory
         RectTransform root = Panel(t, "DeathMessage");
         ui.deathGroup = root.gameObject.AddComponent<CanvasGroup>();
         ui.deathGroup.blocksRaycasts = false;
-        ui.deathTitle = Txt(root, "Title", "", 64, new Color(0.72f, 0.06f, 0.05f), TextAnchor.MiddleCenter, FontStyle.Bold, true);
+        ui.deathTitle = Txt(root, "Title", "", 110, new Color(0.78f, 0.08f, 0.06f), TextAnchor.MiddleCenter, FontStyle.Normal, true);
         Center(ui.deathTitle.rectTransform, 0f, 65f, 1700f, 110f);
         ui.deathLine = Txt(root, "Line", "", 30, new Color(0.88f, 0.84f, 0.76f), TextAnchor.MiddleCenter, FontStyle.Italic, true);
         Center(ui.deathLine.rectTransform, 0f, -25f, 1700f, 50f);
@@ -1168,16 +1233,13 @@ public static class TLCUIFactory
         Image bottom = Img(root, "LetterboxBottom", Color.black);
         bottom.rectTransform.anchorMin = Vector2.zero; bottom.rectTransform.anchorMax = new Vector2(1f, 0.11f); bottom.rectTransform.offsetMin = bottom.rectTransform.offsetMax = Vector2.zero;
 
-        ui.cineSubtitle = Txt(root, "Subtitle", "", 32, new Color(0.92f, 0.86f, 0.76f), TextAnchor.MiddleCenter, FontStyle.Italic, true);
+        ui.cineSubtitle = Txt(root, "Subtitle", "", 33, Bone, TextAnchor.MiddleCenter, FontStyle.Normal, true);
         RectTransform st = ui.cineSubtitle.rectTransform;
-        st.anchorMin = new Vector2(0.08f, 0.11f); st.anchorMax = new Vector2(0.92f, 0.11f); st.pivot = new Vector2(0.5f, 0f);
-        st.sizeDelta = new Vector2(0f, 80f); st.anchoredPosition = new Vector2(0f, 15f);
-        ui.cineTitle = Txt(root, "Title", "", 96, new Color(0.72f, 0.18f, 0.1f), TextAnchor.MiddleCenter, FontStyle.Bold, true);
+        st.anchorMin = new Vector2(0.08f, 0f); st.anchorMax = new Vector2(0.92f, 0.11f); st.pivot = new Vector2(0.5f, 0.5f);      // in the black bar: readable over every picture
+        st.offsetMin = new Vector2(0f, 6f); st.offsetMax = new Vector2(0f, -2f);
+        ui.cineTitle = Txt(root, "Title", "", 120, Bone, TextAnchor.MiddleCenter, FontStyle.Normal, true);
         Center(ui.cineTitle.rectTransform, 0f, 70f, 1600f, 130f);
         ui.cineTitleLine = Txt(root, "TitleLine", "", 28, new Color(0.85f, 0.8f, 0.72f), TextAnchor.MiddleCenter, FontStyle.Normal, true);
         Center(ui.cineTitleLine.rectTransform, 0f, -60f, 1300f, 60f);
-        ui.cineSkip = Txt(root, "SkipHint", "Press any key to skip", 28, new Color(1f, 1f, 1f, 0.35f), TextAnchor.MiddleRight);
-        RectTransform sk = ui.cineSkip.rectTransform;
-        sk.anchorMin = sk.anchorMax = new Vector2(1f, 0f); sk.pivot = new Vector2(1f, 0f); sk.sizeDelta = new Vector2(400f, 40f); sk.anchoredPosition = new Vector2(-20f, 40f);
     }
 }

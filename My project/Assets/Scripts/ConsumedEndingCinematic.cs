@@ -2,25 +2,22 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
-using UnityEngine.SceneManagement;
+using UnityEngine.Rendering.Universal;
 
 /// <summary>
-/// ENDING "CONSUMED" - real-time 3D cinematic after CONTINUE on the ending summary (third life lost).
-/// Real level, real clown model + animations, in the cell where the player is thrown (the basement drop point)
-/// and the corridor outside it:
-///   1. black - "You are not dead."
-///   2. eyes open on the cell floor - he stands in the doorway, the lamp flickers
-///   3. he walks in and stands over you
-///   4. he speaks his line (voice + subtitle), the camera shakes
-///   5. he turns to leave... spins back and PUNCHES you: you fall, blood on the screen, through half-open eyes
-///      you see him walk out, the door slams, your eyes close
-///   6. corridor: he walks away while the lights die one by one
-///   7. title card "CONSUMED" -> main menu
+/// THE END (ending "Consumed") - the third life is lost and he puts the player away. Real level, real clown, one long evening:
+///   1  the wheels of a bed, somebody hums. The eyes open: strapped down, my own legs, a dark corridor, lamps glide over me.
+///      I roll my head back - he is pushing the bed. "Ohhh... you are awake. I hate it when they sleep through the ending."
+///   2  the morgue. A drawer is open and I am lying on it. He leans over me: "I made you a little room. No window. No handle. Not on your side."
+///   3  he goes round to my feet and pushes. The frame of light gets smaller. "Good night... sleep tight... nobody is coming."
+///      The door closes, slowly; his eye stays in the gap until the last moment
+///   4  black. Breath, heart, fists
+///   5  outside. He listens at the door. "Knock, knock. Who is there? Nobody. Not any more." Then he dances through the morgue,
+///      the lamps go out one after the other, the knocking gets weaker - THE END
+/// The picture never jumps: it only changes behind closed eyes or in the dark.
 ///
-/// SHOTS: placed automatically from the basement drop point of the drag cinematic and the nearest door of that room.
-/// To fine-tune them: menu "The Last Corridor / Create Ending Cinematic Markers" creates child objects
-/// (CamCell, EnemyDoor, EnemyStand, CamCorridor, WalkEnd) under this object - move them in the Scene view and they are used.
-/// Any key skips after 2 seconds. Test it with Ctrl+Shift+E.
+/// The stage (bed, drawer, lamps) is built by the menu "The Last Corridor / Build Ending Stage" (EndingCinematicSetup).
+/// Holding SPACE skips it. Test it with Ctrl+Shift+E.
 /// </summary>
 public class ConsumedEndingCinematic : MonoBehaviour
 {
@@ -28,183 +25,57 @@ public class ConsumedEndingCinematic : MonoBehaviour
     public string menuScene = "main menue";
 
     [Header("Text")]
-    public string openingLine = "You are not dead.";
-    [Tooltip("Subtitle shown while the clown speaks (same words as the voice clip)")]
-    public string spokenLine = "\"Shhh... no more running. You stay here now. Forever... and ever.\"";
-    public string endTitle = "CONSUMED";
+    public string endTitle = "THE END";
     public string endLine = "The asylum has a new patient. He will never be discharged.";
 
-    [Header("Voice")]
-    [Tooltip("Clown's line. Empty = loaded from Resources/HorrorAudio/Joker_You_Stay_Here")]
-    public AudioClip voiceClip;
-    [Range(0f, 1f)] public float voiceVolume = 1f;
+    [Header("Stage (menu: The Last Corridor / Build Ending Stage)")]
+    public GameObject stage;
+    public Transform wheelBed, tray, door;
+    public Transform[] hallLamps = new Transform[0], morgueLamps = new Transform[0];
+    [Tooltip("The real things that stand where the stage is; hidden while the film runs")]
+    public Renderer[] hide = new Renderer[0];
+    public Material strapMaterial;
 
     public static bool IsPlaying { get; private set; }
+    /// <summary>Which part is on (for tests).</summary>
+    public static int Part { get; private set; }
 
-    // ------------------------------------------------------------------ shot layout
-    public struct Shots
-    {
-        public bool ok;
-        public Vector3 camCell, enemyDoor, enemyStand, camCorridor, walkEnd, cellCenter, doorCenter;
-        public DoorController door;
-        public string why;
-    }
+    // the corridor in front of the morgue: he pushes the bed from south to north
+    private const float RideX = 23.08f, RideFrom = -2.35f;
+    // the drawer: closed it reaches from here ... it comes out 2.45 m
+    private const float TrayOut = 2.45f, DoorOpen = -124f;
 
-    /// <summary>Works out where every shot goes, from the basement drop point and the nearest door of that room.</summary>
-    public static Shots Compute()
-    {
-        Shots s = new Shots();
-        Transform drop = null;
-        foreach (CinematicAmbush a in FindObjectsByType<CinematicAmbush>(FindObjectsInactive.Include))
-            if (a.isBasementTransition && a.basementSpawnPoint != null) { drop = a.basementSpawnPoint; break; }
-        if (drop == null && RespawnManager.instance != null) drop = RespawnManager.instance.basementRespawn;
-        if (drop == null) { s.why = "no basement drop point"; return s; }
-
-        Vector3 P = drop.position;
-        if (NavMesh.SamplePosition(P, out NavMeshHit h, 3f, NavMesh.AllAreas)) P = h.position;
-        s.cellCenter = P;
-
-        // nearest door of this room that can be seen from the drop point
-        DoorController best = null; float bestD = 9f; Vector3 bestC = Vector3.zero;
-        DoorController any = null; float anyD = 9f; Vector3 anyC = Vector3.zero;
-        foreach (DoorController d in FindObjectsByType<DoorController>(FindObjectsInactive.Include))
-        {
-            Collider dc = d.GetComponentInChildren<Collider>();
-            Vector3 c = dc != null ? dc.bounds.center : d.transform.position;
-            if (Mathf.Abs(c.y - P.y) > 2.6f) continue;
-            float dist = Vector3.Distance(new Vector3(c.x, P.y, c.z), P);
-            if (dist < anyD) { any = d; anyD = dist; anyC = c; }
-            if (dist >= bestD) continue;
-            Vector3 eye = P + Vector3.up * 1.2f, tgt = new Vector3(c.x, P.y + 1.2f, c.z);
-            bool visible = true;
-            foreach (RaycastHit rh in Physics.RaycastAll(eye, (tgt - eye).normalized, Vector3.Distance(eye, tgt) - 0.15f, ~0, QueryTriggerInteraction.Ignore))
-                if (rh.collider.GetComponentInParent<DoorController>() != d && rh.collider.GetComponentInParent<PlayerController>() == null
-                    && rh.collider.GetComponentInParent<EnemyAI>() == null) { visible = false; break; }
-            if (!visible) continue;
-            best = d; bestD = dist; bestC = c;
-        }
-        if (best == null && any != null) { best = any; bestC = anyC; }
-        if (best == null) { s.why = "no visible door near the drop point " + P; return s; }
-
-        s.door = best;
-        Vector3 doorC = new Vector3(bestC.x, P.y, bestC.z);
-        Vector3 inDir = P - doorC; inDir.y = 0f;
-        if (inDir.sqrMagnitude < 0.04f) { s.why = "door on top of the drop point"; return s; }
-        inDir.Normalize();
-        Vector3 side = Vector3.Cross(Vector3.up, inDir).normalized;
-        s.doorCenter = doorC;
-
-        // camera: on the floor (sitting / lying against the wall), deeper in the cell, a bit to the side
-        Vector3 cam = P + inDir * 0.6f + side * 0.35f;
-        cam = Snap(cam, P.y);
-        cam.y = P.y + 0.75f;
-        s.camCell = cam;
-
-        s.enemyDoor = Snap(doorC + inDir * 0.35f, P.y);
-        Vector3 toDoor = s.enemyDoor - new Vector3(cam.x, P.y, cam.z); toDoor.y = 0f;
-        s.enemyStand = Snap(new Vector3(cam.x, P.y, cam.z) + toDoor.normalized * Mathf.Min(1.15f, toDoor.magnitude * 0.6f), P.y);
-
-        // corridor: the straightest walkable path away from the door
-        Vector3 outside = Snap(doorC - inDir * 1.2f, P.y);
-        Vector3[] dirs = { side, -side, -inDir, (side - inDir).normalized, (-side - inDir).normalized };
-        float bestLen = 0f; Vector3 end = outside - inDir * 6f;
-        foreach (Vector3 dir in dirs)
-        {
-            for (float dist = 13f; dist >= 5f; dist -= 2f)
-            {
-                if (!NavMesh.SamplePosition(outside + dir * dist, out NavMeshHit eh, 1.5f, NavMesh.AllAreas)) continue;
-                if (Mathf.Abs(eh.position.y - outside.y) > 1f) continue;
-                NavMeshPath p = new NavMeshPath();
-                if (!NavMesh.CalculatePath(outside, eh.position, NavMesh.AllAreas, p) || p.status != NavMeshPathStatus.PathComplete) continue;
-                float straight = Vector3.Distance(outside, eh.position), len = 0f;
-                for (int i = 1; i < p.corners.Length; i++) len += Vector3.Distance(p.corners[i - 1], p.corners[i]);
-                if (len > straight * 1.25f) continue;
-                if (straight > bestLen) { bestLen = straight; end = eh.position; }
-                break;
-            }
-        }
-        s.walkEnd = end;
-        Vector3 away = end - outside; away.y = 0f; away = away.sqrMagnitude > 0.01f ? away.normalized : -inDir;
-        s.camCorridor = outside - away * 1.6f + Vector3.up * 1.55f;
-        s.ok = true;
-        return s;
-    }
-
-    private static Vector3 Snap(Vector3 p, float y)
-    {
-        if (NavMesh.SamplePosition(new Vector3(p.x, y, p.z), out NavMeshHit h, 1.2f, NavMesh.AllAreas)) return h.position;
-        return new Vector3(p.x, y, p.z);
-    }
-
-    /// <summary>Uses hand-placed child markers when they exist (created from the menu).</summary>
-    private Shots ShotsFromMarkers(Shots s)
-    {
-        Transform a = transform.Find("CamCell"), b = transform.Find("EnemyDoor"), c = transform.Find("EnemyStand"),
-                  d = transform.Find("CamCorridor"), e = transform.Find("WalkEnd");
-        if (a != null) s.camCell = a.position;
-        if (b != null) s.enemyDoor = b.position;
-        if (c != null) s.enemyStand = c.position;
-        if (d != null) s.camCorridor = d.position;
-        if (e != null) s.walkEnd = e.position;
-        return s;
-    }
-
-    // ------------------------------------------------------------------ runtime state
     private Camera cam;
+    private Transform eye;
     private EnemyAI enemy;
+    private Transform e, head;
     private Animator anim;
-    private AudioSource voice;
-    private float rootLift = 1f;
-    private float black = 1f;
-    private string subtitle = "", title = "", titleLine = "";
-    private float titleAlpha, shakeAmp, startTime;
-    private bool skipRequested;
-    private Vector3 camVel;
-    private Light keyLight, rimLight;
-    private const string PunchState = "Hell Slammer A";   // the zombie swipe clip
-    private float eyelid, bloodAlpha, redFlash, extraRoll;
-    private AudioSource sfx;
+    private JokerVoice voice;
+    private JokerFace face;
+    private JokerFeet feet;
+    private EnemyHorrorFX fx;
+    private PlayerDouble body;
+    private SceneRig rig;
+    private Light key;
+    private AudioSource sfx, loop, music;
     private AudioLowPassFilter muffle;
+    private readonly List<Light> lamps = new List<Light>();
+    private readonly List<Material> tubes = new List<Material>();
+    private readonly List<float> lampLight = new List<float>();
+    private bool alone, skip;
+    private float startTime, lift = 1f, black = 1f, titleAlpha, floor;
+    private string title = "", titleLine = "";
+    private TLCCanvas overlay;
+    private Vector3 gaze = Vector3.up;
+    private Vector3 trayIn;
 
-    private float HalfOpen() => 0.5f + Mathf.Sin(Time.time * 2.3f) * 0.07f + (Mathf.PerlinNoise(Time.time * 1.5f, 3f) - 0.5f) * 0.12f;
-
-    /// <summary>Punch: a heavy thump + crack (made in code), then ears ringing and all sound muffled.</summary>
-    private void PlayPunch()
-    {
-        if (sfx == null) return;
-        const int sr = 44100;
-        System.Random r = new System.Random(7);
-        int n = (int)(sr * 0.6f);
-        float[] d = new float[n];
-        float phase = 0f;
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)sr;
-            phase += 2f * Mathf.PI * (50f + 110f * Mathf.Exp(-t * 28f)) / sr;
-            float thump = Mathf.Sin(phase) * Mathf.Exp(-t * 8f);
-            float crack = ((float)r.NextDouble() * 2f - 1f) * Mathf.Exp(-t * 45f);
-            d[i] = Mathf.Clamp(thump * 1.1f + crack * 0.7f, -1f, 1f);
-        }
-        AudioClip punch = AudioClip.Create("Punch", n, 1, sr, false); punch.SetData(d, 0);
-        int m = (int)(sr * 3.5f);
-        float[] e = new float[m];
-        for (int i = 0; i < m; i++)
-        {
-            float t = i / (float)sr;
-            e[i] = Mathf.Sin(2f * Mathf.PI * 3600f * t) * 0.08f * Mathf.Clamp01(t * 6f) * Mathf.Clamp01((3.5f - t) / 2.5f);
-        }
-        AudioClip ring = AudioClip.Create("EarRing", m, 1, sr, false); ring.SetData(e, 0);
-        sfx.PlayOneShot(punch, 1f);
-        sfx.PlayOneShot(ring, 0.5f);
-        if (muffle != null) muffle.cutoffFrequency = 900f;
-    }
-
-
-
+    // ------------------------------------------------------------------ entry points
+    /// <summary>Plays the film and stops on black; the caller shows what comes next.</summary>
     public static IEnumerator Play()
     {
         ConsumedEndingCinematic c = FindAnyObjectByType<ConsumedEndingCinematic>();
         if (c == null) c = new GameObject("ConsumedEndingCinematic").AddComponent<ConsumedEndingCinematic>();
+        c.alone = false;
         yield return c.StartCoroutine(c.Run());
     }
 
@@ -213,6 +84,7 @@ public class ConsumedEndingCinematic : MonoBehaviour
         if (IsPlaying) return;
         ConsumedEndingCinematic c = FindAnyObjectByType<ConsumedEndingCinematic>();
         if (c == null) c = new GameObject("ConsumedEndingCinematic").AddComponent<ConsumedEndingCinematic>();
+        c.alone = true;
         c.StartCoroutine(c.Run());
     }
 
@@ -221,231 +93,625 @@ public class ConsumedEndingCinematic : MonoBehaviour
         if (!IsPlaying) return;
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
-        if (Time.time - startTime > 2f && Input.anyKeyDown) skipRequested = true;
+        if (!skip && Time.time - startTime > 1f && FilmSkip.Ask()) skip = true;
     }
 
-    // ------------------------------------------------------------------ the cinematic
     private IEnumerator Run()
     {
-        IsPlaying = true;
+        IsPlaying = true; skip = false; Part = 0;
         startTime = Time.time;
         Time.timeScale = 1f;
-
-        Shots s = ShotsFromMarkers(Compute());
-        if (!s.ok || !SetupActors(s))
-        {
-            Debug.LogWarning("[Ending] Consumed cinematic could not be placed (" + s.why + ") - showing the title card.");
-            yield return TitleCard();
-            yield break;
-        }
-        CinematicAmbush.AmbushLog("[Ending] cam=" + s.camCell + " door=" + s.enemyDoor + " stand=" + s.enemyStand + " corridor=" + s.camCorridor + " end=" + s.walkEnd);
-
-        List<Light> roomLights = LightsNear(s.cellCenter, 5f, null);
-        float floorY = s.enemyDoor.y;
-
-        // ---- 1. black
         black = 1f;
-        subtitle = openingLine;
-        SetCam(s.camCell, s.enemyDoor + Vector3.up * 1.5f, 55f);
-        yield return Wait(3f);
-        subtitle = "";
-        if (skipRequested) { yield return TitleCard(); yield break; }
-
-        // ---- 2. eyes open: he is in the doorway
-        PlaceEnemy(s.enemyDoor, s.camCell - s.enemyDoor);
-        Pose("Male Standing Pose", 0f);
-        float t = 0f;
-        while (t < 6f && !skipRequested)
+        if (SetUp())
         {
-            t += Time.deltaTime;
-            black = t < 0.5f ? 1f : t < 1.3f ? Mathf.Lerp(1f, 0.3f, (t - 0.5f) / 0.8f) : t < 1.6f ? 0.85f : Mathf.Max(0f, 0.85f - (t - 1.6f) * 0.8f);
-            Vector3 breathe = new Vector3(0f, Mathf.Sin(t * 1.1f) * 0.012f, 0f);
-            Frame(s.camCell + breathe, Head(s.enemyDoor), 55f, 2.5f);
-            Flicker(roomLights, 0.4f);
-            yield return null;
+            yield return Ride();
+            if (!skip) yield return OnTheTray();
+            if (!skip) yield return PushedIn();
+            if (!skip) yield return Dark();
+            if (!skip) yield return Outside();
+            if (skip) yield return FadeOut(0.35f);
         }
-        if (skipRequested) { yield return TitleCard(); yield break; }
-
-        // ---- 3. he walks in and stands over you
-        Pose("Walking", 1f);
-        yield return WalkTo(s.enemyDoor, s.enemyStand, 0.85f, pos =>
-        {
-            Frame(s.camCell, Head(pos), 55f, 3f);
-            Flicker(roomLights, 0.25f);
-        });
-        if (skipRequested) { yield return TitleCard(); yield break; }
-
-        // ---- 4. his line
-        Pose("Male Standing Pose", 0f);
-        FaceEnemy(s.camCell - s.enemyStand);
-        if (anim != null) anim.SetTrigger("Tease");
-        float lineLen = PlayVoice();
-        subtitle = spokenLine;
-        t = 0f;
-        Vector3 pushIn = s.camCell + (new Vector3(s.enemyStand.x, s.camCell.y, s.enemyStand.z) - s.camCell) * 0.15f;
-        while (t < lineLen + 0.6f && !skipRequested)
-        {
-            t += Time.deltaTime;
-            shakeAmp = t > 0.4f ? Mathf.Lerp(0.9f, 0.25f, (t - 0.4f) / lineLen) : 0f;
-            Vector3 face = FaceOfEnemy(s.enemyStand);
-            Frame(Vector3.Lerp(s.camCell, pushIn, Mathf.SmoothStep(0f, 1f, t / lineLen)), face, Mathf.Lerp(55f, 44f, t / lineLen), 4f);
-            Flicker(roomLights, 0.5f);
-            yield return null;
-        }
-        subtitle = "";
-        shakeAmp = 0f;
-        if (voice != null) voice.Stop();
-        if (skipRequested) { yield return TitleCard(); yield break; }
-
-        // ---- 5. he turns to leave... then spins back and punches you
-        Vector3 outside = Snap(s.doorCenter - (s.cellCenter - s.doorCenter).normalized * 1.0f, floorY);
-        Quaternion faceCam = enemy.transform.rotation;
-        Vector3 toDoor = s.enemyDoor - s.enemyStand; toDoor.y = 0f;
-        Quaternion faceDoor = toDoor.sqrMagnitude > 0.01f ? Quaternion.LookRotation(toDoor.normalized) : faceCam;
-        t = 0f;
-        while (t < 1.3f && !skipRequested)                      // he turns away... a pause...
-        {
-            t += Time.deltaTime;
-            enemy.transform.rotation = Quaternion.Slerp(faceCam, faceDoor, Mathf.SmoothStep(0f, 1f, t / 0.9f));
-            enemy.KeepGrounded();
-            Frame(pushIn, FaceOfEnemy(s.enemyStand), 48f, 3f);
-            Flicker(roomLights, 0.3f);
-            yield return null;
-        }
-        if (skipRequested) { yield return TitleCard(); yield break; }
-        if (anim != null)                                        // ...whips back round and swings
-        {
-            anim.speed = 1.25f;
-            if (anim.HasState(0, Animator.StringToHash(PunchState))) anim.CrossFadeInFixedTime(PunchState, 0.08f);
-            else anim.SetTrigger("Attack");
-        }
-        float hitAt = 1.0f / 1.25f;                              // the swipe lands ~1 s into the clip
-        t = 0f;
-        while (t < hitAt && !skipRequested)
-        {
-            t += Time.deltaTime;
-            enemy.transform.rotation = Quaternion.Slerp(faceDoor, faceCam, Mathf.Clamp01(t / 0.25f));
-            enemy.KeepGrounded();
-            Frame(pushIn, FaceOfEnemy(s.enemyStand), Mathf.Lerp(48f, 40f, t / hitAt), 6f);
-            yield return null;
-        }
-
-        // HIT: crack, red flash, blood, the camera falls to the floor, eyes half shut, ears ringing
-        PlayPunch();
-        redFlash = 1f; bloodAlpha = 1f; shakeAmp = 2.4f;
-        Vector3 flatIn = new Vector3(s.enemyStand.x - pushIn.x, 0f, s.enemyStand.z - pushIn.z).normalized;
-        Vector3 fallPos = new Vector3(pushIn.x, floorY + 0.25f, pushIn.z) - flatIn * 0.2f + Vector3.Cross(Vector3.up, flatIn) * 0.15f;
-        t = 0f;
-        while (t < 2.4f)
-        {
-            t += Time.deltaTime;
-            redFlash = Mathf.Max(0f, 1f - t * 2.5f);
-            shakeAmp = Mathf.Max(0f, 2.4f - t * 3f);
-            float fall = Mathf.SmoothStep(0f, 1f, t / 0.7f);
-            extraRoll = Mathf.Lerp(0f, 58f, fall);
-            eyelid = t < 0.12f ? Mathf.Lerp(0f, 0.9f, t / 0.12f) : t < 0.9f ? 0.9f : Mathf.Lerp(0.9f, 0.5f, (t - 0.9f) / 1.2f);
-            Frame(Vector3.Lerp(pushIn, fallPos, fall), Head(s.enemyStand), 52f, 8f, 0.06f);
-            yield return null;
-        }
-        if (anim != null) anim.speed = 1f;
-
-        // through half-open eyes: he walks out, the door slams, the lamp dies
-        Pose("Walking", 1f);
-        yield return WalkTo(s.enemyStand, s.enemyDoor, 1.0f, pos => { eyelid = HalfOpen(); Frame(fallPos, Head(pos), 52f, 2f, 0.3f); });
-        yield return WalkTo(s.enemyDoor, outside, 1.0f, pos => { eyelid = HalfOpen(); Frame(fallPos, Head(pos), 52f, 2f, 0.3f); });
-        if (s.door != null) s.door.TrapLock();
-        foreach (Light l in roomLights) if (l != null) l.enabled = false;
-        if (keyLight != null) keyLight.intensity = 0.25f;
-        shakeAmp = 0.8f;
-        t = 0f;
-        while (t < 2.2f)                                         // eyes close (one last flutter)
-        {
-            t += Time.deltaTime;
-            shakeAmp = Mathf.Max(0f, 0.8f - t * 1.5f);
-            eyelid = t < 0.8f ? Mathf.Lerp(0.55f, 0.92f, t / 0.8f) : t < 1.1f ? Mathf.Lerp(0.92f, 0.75f, (t - 0.8f) / 0.3f) : Mathf.Lerp(0.75f, 1f, (t - 1.1f) / 0.9f);
-            Frame(fallPos, s.doorCenter + Vector3.up * 1.2f, 52f, 2f, 0.3f);
-            yield return null;
-        }
-        black = 1f; eyelid = 0f; bloodAlpha = 0f; extraRoll = 0f; shakeAmp = 0f;
-        if (muffle != null) muffle.cutoffFrequency = 22000f;
-        yield return Wait(1.2f);
-
-        // ---- 6. corridor: he walks away, the lights die towards the camera
-        if (keyLight != null) keyLight.enabled = false;
-        if (s.door != null) s.door.OpenForCinematic();       // only for the shot - he is outside anyway
-        List<Vector3> route = Route(outside, s.walkEnd);
-        float total = 0f; for (int i = 1; i < route.Count; i++) total += Vector3.Distance(route[i - 1], route[i]);
-        List<Light> hall = LightsNear((outside + s.walkEnd) * 0.5f, Mathf.Max(8f, total * 0.7f), s.cellCenter);
-        hall.Sort((a, b) => Vector3.Distance(b.transform.position, s.camCorridor).CompareTo(Vector3.Distance(a.transform.position, s.camCorridor)));
-        if (s.door != null) s.door.TrapLock();
-        PlaceEnemy(outside, s.walkEnd - outside);
-        Pose("Walking", 1f);
-        SetCam(s.camCorridor, Head(outside), 50f);
-        float dur = Mathf.Clamp(total / 1.1f, 4f, 9f);
-        if (anim != null) anim.speed = Mathf.Clamp((total / dur) / 1.07f, 0.7f, 1.4f);
-        t = 0f; int off = 0;
-        while (t < dur && !skipRequested)
-        {
-            t += Time.deltaTime;
-            black = Mathf.Max(0f, 1f - t * 1.5f);
-            Vector3 pos = AlongRoute(route, total * (t / dur), out Vector3 dir);
-            MoveEnemy(pos, dir);
-            Frame(s.camCorridor, Head(pos), Mathf.Lerp(50f, 40f, t / dur), 2f);
-            int want = Mathf.FloorToInt(hall.Count * Mathf.Clamp01((t - 1.5f) / (dur - 1.5f)));
-            while (off < want) { if (hall[off] != null) hall[off].enabled = false; off++; }
-            yield return null;
-        }
-        if (anim != null) anim.speed = 1f;
-        t = 0f;
-        while (t < 1.2f) { t += Time.deltaTime; black = t / 1.2f; yield return null; }
-
-        // ---- 7. title card
-        yield return TitleCard();
+        else Debug.LogWarning("[Ending] the stage is missing (menu: The Last Corridor / Build Ending Stage) - only the title is shown.");
+        yield return TheEnd();
     }
 
-    private IEnumerator TitleCard()
+    // ------------------------------------------------------------------ 1. the bed rolls
+    private IEnumerator Ride()
     {
-        subtitle = "";
-        black = 1f;
-        if (voice != null) voice.Stop();
-        title = endTitle; titleLine = endLine;
-        float t = 0f;
-        while (t < 5.5f)
+        Part = 1;
+        Vector3 dir = Vector3.forward, side = Vector3.right;
+        floor = FloorAt(new Vector3(RideX, tray.position.y + 0.6f, RideFrom));
+        wheelBed.rotation = Quaternion.LookRotation(dir) * Quaternion.Euler(0f, 90f, 0f);
+        wheelBed.position = new Vector3(RideX, floor, 0f);
+        Bounds b = BoundsOf(wheelBed);
+        float half = b.extents.z, top = b.max.y - 0.035f, at = RideFrom;       // 'at' = the head end of the bed
+        Transform chest = Strap(wheelBed, b.size.x * 0.94f, 0.262f), shins = Strap(wheelBed, b.size.x * 0.94f, 0.155f);
+
+        body = PlayerDouble.Make(new Vector3(RideX, floor, at), Quaternion.LookRotation(dir), "Victim Seizure");
+        if (body != null) { body.headless = true; body.fear = 0.7f; body.Anim.speed = 0f; }
+
+        Hands(false);
+        anim.speed = 1f;
+        Act("Walking", 0f);
+        if (fx != null) { fx.stareAt = null; fx.bend = 13f; fx.stepsInScene = true; }
+        foreach (Light l in lamps) l.enabled = true;
+        LampsOn(hallLamps, 2.1f, 5.4f); LampsOff(morgueLamps);
+
+        float struggle = 0f, watch = 0f, joltY = 0f;
+        rig.late = () =>
         {
-            t += Time.deltaTime;
-            titleAlpha = t < 1.5f ? t / 1.5f : t > 4.5f ? Mathf.Max(0f, 5.5f - t) : 1f;
+            float rattle = (Mathf.PerlinNoise(Time.time * 13f, 3f) - 0.5f) * 0.006f + joltY;
+            wheelBed.position = new Vector3(RideX, floor + rattle * 0.5f, at + half);
+            chest.position = new Vector3(RideX, top + rattle, at + 0.62f); shins.position = new Vector3(RideX, top + rattle, at + 1.52f);
+            Lie(new Vector3(RideX, top + rattle, at + 0.09f), dir, struggle);
+            // his hands on the rail behind my head
+            for (int i = 0; i < 2; i++)
+            {
+                float s = i == 0 ? -1f : 1f;
+                Vector3 rail = new Vector3(RideX, top + 0.075f + rattle, at - 0.07f) + side * s * 0.27f;
+                JokerArms.Reach(anim, i == 0, rail, (dir * 0.8f - Vector3.up * 0.45f - side * s * 0.12f).normalized, (-Vector3.up - dir * 0.35f).normalized, (side * s * 0.7f - Vector3.up - dir * 0.4f).normalized);
+                for (int f = 1; f < 5; f++) JokerArms.Finger(anim, i == 0, f, 38f, 0f);
+            }
+            Vector3 eyes = MyEyes(dir);
+            if (watch > 0.001f) EnemyHorrorFX.LookStraight(anim, head, eyes, 9f * watch, watch);
+            LieCam(eyes, -dir, rattle * 60f);
+            key.transform.position = Vector3.Lerp(eyes, head.position, 0.45f) + side * 0.32f;
+        };
+
+        const float pace = 0.95f, speaks = 1.5f, length = 11.1f;
+        loop.clip = Clip("TLC_Gurney_Loop"); loop.loop = true; loop.volume = 0f; loop.Play();
+        muffle.cutoffFrequency = 500f;
+        gaze = Quaternion.AngleAxis(-4f, side) * dir;
+        bool spoke = false, tried = false; float nextJolt = 1.4f;
+        key.range = 1.6f; key.color = new Color(0.78f, 0.86f, 1f);
+        for (float t = 0f; t < length && !skip; t += Time.deltaTime)
+        {
+            float dt = Time.deltaTime;
+            at += pace * dt;
+            MoveHim(new Vector3(RideX, floor, at - 0.44f), dir);
+            black = 0f;
+            // I come to: the sound first, then blurred light, a long blink, then everything is clear
+            float open = Ease(1.3f, 2.5f, t) * (1f - 0.92f * Bump(3.0f, 3.5f, t));
+            PlayerFeel.Eyes = Mathf.Max(1f - open, Ease(length - 1.1f, length - 0.15f, t));
+            loop.volume = 0.65f * Ease(0f, 1.2f, t) * (1f - Ease(length - 0.9f, length, t));
+            muffle.cutoffFrequency = Mathf.Lerp(500f, 22000f, Mathf.Pow(Ease(1.2f, 3.2f, t), 2f));
+            if (!spoke && t >= speaks) { spoke = true; Speak("Joker_End_Ride"); }
+            if (t > nextJolt) { nextJolt = t + Random.Range(1.1f, 1.9f); joltY = 0.011f; }
+            joltY = Mathf.MoveTowards(joltY, 0f, dt * 0.09f);
+            // I look down my body and pull on the straps; then up; then back - at him
+            if (!tried && t > 2.7f) { tried = true; PlayerFeel.Sound(ProcAudio.Gasp, 0.5f); }
+            struggle = Bump(2.7f, 4.0f, t) + 0.6f * Bump(4.9f, 5.8f, t);
+            float seen = t - speaks;                                    // the line: hums, "Ohhh..." at 2.6 s
+            watch = Ease(2.2f, 3.0f, seen);
+            if (fx != null) fx.bend = 13f + 21f * Ease(2.2f, 3.4f, seen);
+            if (face != null) { face.grin = Mathf.Lerp(0.1f, 0.85f, Ease(2.6f, 3.4f, seen)); }
+            float roll = Mathf.Lerp(4f, 100f, Ease(3.5f, 5.2f, t));
+            Vector3 want = Quaternion.AngleAxis(-roll, side) * dir;
+            float to = Ease(4.3f, 5.5f, t);
+            if (to > 0f) want = Vector3.Slerp(want, (head.position + Vector3.up * 0.02f - eye.position).normalized, to);
+            gaze = Vector3.Slerp(gaze, want, 1f - Mathf.Exp(-6f * dt));
+            cam.fieldOfView = Mathf.Lerp(66f, 50f, Ease(4.2f, 6.4f, t));
+            key.intensity = 0.42f * Ease(4.0f, 5.2f, t);
+            Tubes(0, hallLamps.Length, 1f, 0.12f);
             yield return null;
         }
-        IsPlaying = false;
+        PlayerFeel.Eyes = 1f;
+        rig.late = null;
+        loop.Stop();
+        Destroy(chest.gameObject); Destroy(shins.gameObject);
+    }
+
+    // ------------------------------------------------------------------ 2. he leans over me
+    private Transform beltA, beltB;
+    private float trayAt;                    // 0 = shut in, 1 = all the way out
+    private float shake;
+
+    private void TrayAndMe(float struggle, out Vector3 eyes)
+    {
+        tray.position = trayIn + Vector3.back * (TrayOut * trayAt);
+        float end = tray.position.z + 1.21f, top = tray.position.y + 0.012f;
+        beltA.position = new Vector3(tray.position.x, top, end - 0.62f); beltB.position = new Vector3(tray.position.x, top, end - 1.52f);
+        Lie(new Vector3(tray.position.x, top, end - 0.09f), Vector3.back, struggle);
+        eyes = MyEyes(Vector3.back);
+    }
+
+    private IEnumerator OnTheTray()
+    {
+        Part = 2;
+        // the bed stands empty beside the drawers
+        wheelBed.SetPositionAndRotation(new Vector3(25.55f, FloorAt(new Vector3(25.6f, tray.position.y + 0.6f, 14.9f)), 14.75f), Quaternion.Euler(0f, 84f, 0f));
+        beltA = Strap(tray, 0.76f, 0.262f); beltB = Strap(tray, 0.76f, 0.155f);
+        trayAt = 1f; tray.position = trayIn + Vector3.back * TrayOut;
+        door.localRotation = Quaternion.Euler(0f, DoorOpen, 0f);
+        LampsOff(hallLamps); LampsOn(morgueLamps, 1.9f, 6.2f);
+        if (body != null) { body.transform.rotation = Quaternion.LookRotation(Vector3.back); body.fear = 1f; }
+
+        Vector3 stand = new Vector3(tray.position.x - 0.76f, floor, tray.position.z + 0.34f), dir = new Vector3(0.62f, 0f, 0.78f);
+        floor = FloorAt(stand + Vector3.up); stand.y = floor;
+        PlaceHim(stand, dir);
+        Act("Male Standing Pose", 0f);
+        if (fx != null) { fx.stepsInScene = false; fx.bend = 24f; }
+        float lean = 0f, wag = 0f, struggle = 0f, phase = 0f, look = 1f;
+        rig.late = () =>
+        {
+            TrayAndMe(struggle, out Vector3 eyes);
+            // his face comes down over mine
+            if (feet != null) feet.hold = lean > 0.01f;
+            Vector3 at = eyes + new Vector3(-0.14f, 0.56f, -0.17f);
+            if (lean > 0.001f) EnemyHorrorFX.PinFace(anim, head, at, lean);
+            if (look > 0.001f) EnemyHorrorFX.LookStraight(anim, head, eyes, 7f + 6f * Mathf.Sin(Time.time * 0.9f), look);
+            if (lean > 0.001f) EnemyHorrorFX.PinFace(anim, head, at, lean);
+            // one hand leans on the edge of the tray; the other one says no
+            Vector3 rim = new Vector3(tray.position.x - 0.38f, tray.position.y + 0.12f, eyes.z + 0.02f - 0.42f);
+            JokerArms.Reach(anim, true, new Vector3(rim.x, rim.y, eyes.z + 0.17f), new Vector3(0.85f, -0.4f, -0.1f).normalized, new Vector3(-0.3f, -0.9f, 0f).normalized, new Vector3(-0.4f, 0.3f, 1f).normalized, lean);
+            for (int f = 1; f < 5; f++) JokerArms.Finger(anim, true, f, 34f, 0f, lean);
+            if (wag > 0.001f)
+            {
+                float a = Mathf.Sin(phase) * 24f;
+                Vector3 up = Quaternion.AngleAxis(a, head.forward) * head.up;
+                Vector3 w = head.position + head.forward * 0.17f - head.up * 0.17f + head.right * 0.165f;
+                JokerArms.Reach(anim, false, w, up, -head.right * 0.35f + head.forward, (head.right - head.up).normalized, wag);
+                for (int f = 1; f < 5; f++) JokerArms.Finger(anim, false, f, f == 1 ? 2f : 74f, 0f, wag);
+            }
+            LieCam(eyes, Vector3.forward, 20f * lean);              // I turn my head to him
+            key.transform.position = Vector3.Lerp(eyes, head.position, 0.4f) + new Vector3(0.26f, 0.04f, -0.20f);
+        };
+
+        gaze = Quaternion.AngleAxis(-74f, Vector3.left) * Vector3.back;
+        muffle.cutoffFrequency = 900f;
+        AudioClip line = voice != null ? voice.Named("Joker_End_Room") : null;
+        float speech = line != null ? line.length : 6.7f;
+        const float speaks = 1.7f; bool spoke = false;
+        float length = speaks + speech + 0.45f;
+        PlayerFeel.Sound(Clip("TLC_Tray_Stop"), 0.5f);                  // that woke me up again
+        key.range = 1.5f;
+        for (float t = 0f; t < length && !skip; t += Time.deltaTime)
+        {
+            float dt = Time.deltaTime, said = t - speaks;
+            PlayerFeel.Eyes = 1f - Ease(0.5f, 1.5f, t) * (1f - 0.9f * Bump(1.75f, 2.1f, t));
+            muffle.cutoffFrequency = Mathf.Lerp(900f, 22000f, Ease(0.6f, 2f, t));
+            lean = Ease(0.7f, 2.3f, t);
+            if (fx != null) fx.bend = Mathf.Lerp(24f, 46f, lean);
+            if (!spoke && t >= speaks) { spoke = true; Speak("Joker_End_Room"); }
+            wag = Ease(2.0f, 2.5f, said) * (1f - Ease(4.5f, 5.1f, said));
+            phase += dt * 9.5f * wag;
+            struggle = 0.8f * Bump(3.9f, 5.2f, said);
+            if (face != null) face.grin = 0.25f + 0.65f * Ease(3.9f, 4.5f, said);
+            Vector3 want = (head.position + Vector3.up * 0.02f - eye.position).normalized;
+            gaze = Vector3.Slerp(gaze, want, 1f - Mathf.Exp(-3.4f * dt));
+            cam.fieldOfView = Mathf.Lerp(60f, 50f, Ease(1f, 5f, t));
+            key.intensity = 0.42f * Ease(0.8f, 2.2f, t);
+            Tubes(0, morgueLamps.Length, 1f, 0.10f);
+            yield return null;
+        }
+
+        // ---- he goes round to my feet: I follow him with my eyes
+        Vector3 foot = new Vector3(tray.position.x, floor, tray.position.z - 1.21f - 0.60f);
+        Vector3[] way = { stand, new Vector3(stand.x - 0.05f, floor, foot.z + 0.55f), new Vector3(stand.x + 0.42f, floor, foot.z - 0.05f), foot };
+        float whole = 0f; for (int i = 1; i < way.Length; i++) whole += Vector3.Distance(way[i - 1], way[i]);
+        Act("Walking", 0.35f);
+        if (fx != null) fx.stepsInScene = true;
+        float gone = 0f, v = 0f;
+        for (float t = 0f; t < 7f && !skip; t += Time.deltaTime)
+        {
+            float dt = Time.deltaTime;
+            lean = 1f - Ease(0f, 0.75f, t);
+            look = Mathf.Max(1f - Ease(0.1f, 0.8f, t), Ease(whole - 0.7f, whole, gone));
+            if (fx != null) fx.bend = Mathf.Lerp(46f, 6f, Ease(0f, 0.9f, t));
+            v = Mathf.MoveTowards(v, gone > whole - 0.5f ? 0.45f : t > 0.35f ? 1.15f : 0f, dt * 2.2f);
+            gone = Mathf.Min(whole, gone + v * dt);
+            Vector3 p = Along(way, gone, out Vector3 going);
+            float arrive = Ease(whole - 0.45f, whole, gone);
+            Vector3 facing = Vector3.Slerp(going, Vector3.forward, arrive);
+            e.position = p + Vector3.up * lift;
+            e.rotation = Quaternion.Slerp(e.rotation, Quaternion.LookRotation(facing), 1f - Mathf.Exp(-(gone < 0.05f ? 3f : 6f) * dt));
+            enemy.KeepGrounded();
+            Vector3 want = (head.position - eye.position).normalized;
+            gaze = Vector3.Slerp(gaze, want, 1f - Mathf.Exp(-4.2f * dt));
+            cam.fieldOfView = Mathf.Lerp(50f, 58f, Ease(0.3f, 2.4f, t));
+            key.intensity = Mathf.Lerp(0.42f, 0f, Ease(0f, 1.2f, t));
+            if (face != null) face.grin = Mathf.Lerp(0.9f, 0.3f, Ease(0f, 1f, t));
+            Tubes(0, morgueLamps.Length, 1f, 0.10f);
+            yield return null;
+            if (gone >= whole - 0.001f && Vector3.Angle(e.forward, Vector3.forward) < 6f) break;
+        }
+        if (skip) rig.late = null;
+    }
+
+    // ------------------------------------------------------------------ 3. he pushes me in and shuts the door
+    private IEnumerator PushedIn()
+    {
+        Part = 3;
+        float hold = 0f, struggle = 0f, look = 1f, stoop = 0f, wave = 0f, grip = 0f;
+        Vector3 peek = Vector3.zero;
+        Transform leaf = door;
+        rig.late = () =>
+        {
+            TrayAndMe(struggle, out Vector3 eyes);
+            if (feet != null) feet.hold = stoop > 0.01f;
+            if (stoop > 0.001f) EnemyHorrorFX.PinFace(anim, head, peek, stoop);
+            EnemyHorrorFX.LookStraight(anim, head, eyes, 8f * stoop + 5f * Mathf.Sin(Time.time * 0.8f), look);
+            if (stoop > 0.001f) EnemyHorrorFX.PinFace(anim, head, peek, stoop);
+            Vector3 end = new Vector3(tray.position.x, tray.position.y + 0.075f, tray.position.z - 1.21f - 0.05f);
+            for (int i = 0; i < 2 && hold > 0.001f; i++)
+            {
+                float s = i == 0 ? -1f : 1f;
+                JokerArms.Reach(anim, i == 0, end + Vector3.right * s * 0.24f, new Vector3(-s * 0.1f, -0.35f, 0.9f).normalized, new Vector3(0f, -0.9f, -0.35f).normalized, new Vector3(s * 0.8f, -0.7f, -0.2f).normalized, hold);
+                for (int f = 1; f < 5; f++) JokerArms.Finger(anim, i == 0, f, 40f, 0f, hold);
+            }
+            if (wave > 0.001f)
+            {
+                // the left hand waves good-bye beside his face, only with the fingers
+                Vector3 w = head.position + new Vector3(-0.20f, -0.10f, 0.14f);
+                JokerArms.Reach(anim, true, w, new Vector3(-0.12f, 1f, 0.1f).normalized, Vector3.forward, new Vector3(-1f, -0.8f, 0f).normalized, wave);
+                for (int f = 1; f < 5; f++) JokerArms.Finger(anim, true, f, 12f + 38f * Mathf.Max(0f, Mathf.Sin(Time.time * 8f - f * 0.7f)), (f - 2.4f) * 4f, wave);
+            }
+            if (grip > 0.001f)
+            {
+                // the right hand takes the edge of the door and brings it round
+                Vector3 edge = leaf.TransformPoint(new Vector3(-0.90f, 0.06f, 0f));
+                Vector3 outward = leaf.TransformDirection(Vector3.back);
+                JokerArms.Reach(anim, false, edge + outward * 0.10f, leaf.TransformDirection(new Vector3(0.75f, 0.1f, 0.35f)).normalized, -outward, new Vector3(0.8f, -0.8f, -0.3f).normalized, grip);
+                for (int f = 1; f < 5; f++) JokerArms.Finger(anim, false, f, 26f, 0f, grip);
+            }
+            LieCam(eyes, Vector3.forward, shake);
+            if (stoop < 0.01f) { key.transform.position = head.position + new Vector3(0.40f, 0.10f, 0.55f); key.intensity = 0.40f * hold; }
+        };
+        key.range = 1.7f;
+
+        // ---- the hands on the tray, the first push, then the light gets smaller
+        Act("Male Standing Pose", 0.35f);
+        if (fx != null) fx.stepsInScene = false;
+        for (float t = 0f; t < 0.8f && !skip; t += Time.deltaTime)
+        {
+            hold = Ease(0f, 0.65f, t);
+            if (fx != null) fx.bend = Mathf.Lerp(6f, 30f, Ease(0f, 0.8f, t));
+            if (face != null) face.grin = Mathf.Lerp(0.3f, 0.8f, t);
+            Gaze(4f); Tubes(0, morgueLamps.Length, 1f, 0.10f);
+            yield return null;
+        }
+        PlayerFeel.Sound(ProcAudio.UiKnock, 0.5f);
+        PlayerFeel.Sound(Clip("TLC_Tray_Roll"), 0.85f);
+        PlayerFeel.Sound(ProcAudio.Gasp, 0.5f);
+        Act("Walking", 0.4f);
+        if (fx != null) fx.stepsInScene = true;
+        const float roll = 4.5f;
+        float gap = tray.position.z - e.position.z;
+        for (float t = 0f; t < roll && !skip; t += Time.deltaTime)
+        {
+            trayAt = 1f - Mathf.SmoothStep(0f, 1f, t / roll);
+            tray.position = trayIn + Vector3.back * (TrayOut * trayAt);
+            MoveHim(new Vector3(tray.position.x, floor, tray.position.z - gap), Vector3.forward);
+            struggle = Bump(0.8f, 3.6f, t);
+            float going = Bump(0f, roll, t);
+            shake = (Mathf.PerlinNoise(Time.time * 17f, 5f) - 0.5f) * 0.9f * going;
+            cam.fieldOfView = Mathf.Lerp(58f, 44f, Ease(0.6f, roll, t));
+            loopInside = Ease(1.5f, roll, t);
+            muffle.cutoffFrequency = Mathf.Lerp(22000f, 5200f, loopInside);
+            Gaze(4f); Tubes(0, morgueLamps.Length, 1f, 0.10f);
+            yield return null;
+        }
+        shake = 0f;
+        PlayerFeel.Sound(Clip("TLC_Tray_Stop"), 1f);
+
+        // ---- "Good night..." he bends down and looks in
+        Act("Male Standing Pose", 0.45f);
+        if (fx != null) fx.stepsInScene = false;
+        Vector3 stand0 = new Vector3(e.position.x, floor, e.position.z), stand1 = new Vector3(tray.position.x - 0.10f, floor, 15.30f);
+        Vector3 hole = new Vector3(tray.position.x - 0.04f, tray.position.y + 0.36f, 15.86f);
+        AudioClip line = voice != null ? voice.Named("Joker_End_Night") : null;
+        const float speaks = 0.95f, shut = 3.0f;      // seconds of the line when the door starts to move
+        const float swing = 3.6f;
+        float length = speaks + shut + swing; bool spoke = false, creaks = false;
+        key.range = 2.3f; key.color = new Color(0.86f, 0.90f, 1f);
+        for (float t = 0f; t < length && !skip; t += Time.deltaTime)
+        {
+            float dt = Time.deltaTime, said = t - speaks, s = said - shut;
+            if (!spoke && t >= speaks) { spoke = true; Speak("Joker_End_Night"); }
+            MoveHim(Vector3.Lerp(stand0, stand1, Ease(0f, 0.9f, t)), Vector3.forward);
+            hold = 1f - Ease(0f, 0.5f, t);
+            stoop = Ease(0.1f, 1.1f, t);
+            if (fx != null) fx.bend = Mathf.Lerp(30f, 50f, stoop);
+            struggle = 0.7f * Bump(2.4f, 3.6f, t) + Bump(4.6f, 6.6f, t);
+            wave = Ease(1.35f, 1.8f, said) * (1f - Ease(3.4f, 4.0f, said));
+            grip = Ease(shut - 0.75f, shut - 0.1f, said);
+            if (!creaks && s >= 0f) { creaks = true; PlayerFeel.Sound(Clip("TLC_Steel_Creak"), 0.9f); }
+            // the door: slowly to a gap, it waits there, then the rest
+            float angle = s < 0f ? DoorOpen : s < 2.5f ? Mathf.Lerp(DoorOpen, -19f, Mathf.Sin(Mathf.Clamp01(s / 2.5f) * Mathf.PI * 0.5f)) : Mathf.Lerp(-19f, 0f, Mathf.Pow(Mathf.Clamp01((s - 3.25f) / (swing - 3.25f)), 2f));
+            door.localRotation = Quaternion.Euler(0f, angle, 0f);
+            // his face stays in the part that is still open
+            peek = Vector3.Lerp(hole, Gap(hole, angle), Ease(-0.2f, 0.9f, s));
+            float light = 1f - 0.86f * Ease(0.2f, 2.5f, s);
+            for (int i = 0; i < morgueLamps.Length; i++) lampLight[hallLamps.Length + i] = light;
+            key.transform.position = peek + new Vector3(0.10f, 0.12f, Mathf.Lerp(0.44f, 0.34f, Ease(0.4f, 2.6f, s)));      // just outside, it only falls on his face
+            key.intensity = 0.34f * stoop * (1f - 0.35f * Ease(0.4f, 2.6f, s)); key.range = Mathf.Lerp(2.3f, 0.68f, stoop);
+            if (face != null) face.grin = Mathf.Lerp(0.8f, 0.15f, Ease(0f, 1f, t)) + 0.8f * Ease(1.6f, 2.6f, s);
+            cam.fieldOfView = Mathf.Lerp(44f, 27f, Ease(0.4f, length - 1.2f, t));
+            muffle.cutoffFrequency = Mathf.Lerp(5200f, 900f, Ease(0f, swing, s));
+            Vector3 want = (Vector3.Lerp(head.position, peek, 0.5f) - eye.position).normalized;
+            gaze = Vector3.Slerp(gaze, want, 1f - Mathf.Exp(-4f * dt));
+            Tubes(0, morgueLamps.Length, 1f, 0.06f);
+            yield return null;
+        }
+        if (skip) { rig.late = null; yield break; }
+        black = 1f;
+        PlayerFeel.Sound(Clip("TLC_Steel_Shut"), 1f);
+        rig.late = null;
+        key.intensity = 0f;
+        for (int i = 0; i < morgueLamps.Length; i++) lampLight[hallLamps.Length + i] = 1f;
+    }
+    private float loopInside;
+
+    /// <summary>The middle of what is still open between the edge of the door and the frame, seen from inside.</summary>
+    private Vector3 Gap(Vector3 hole, float angle)
+    {
+        Vector3 from = eye.position;
+        Vector3 edge = door.TransformPoint(new Vector3(-0.93f, 0f, 0f)), jamb = new Vector3(tray.position.x - 0.45f, hole.y, 16.25f);
+        float z = 15.72f;
+        float Cross(Vector3 p) => from.x + (p.x - from.x) * (z - from.z) / Mathf.Min(-0.01f, p.z - from.z);
+        float right = angle < -86f ? hole.x + 0.4f : Cross(edge), left = Cross(jamb);
+        return new Vector3(Mathf.Clamp((left + right) * 0.5f, left + 0.05f, hole.x), hole.y - 0.02f, z);
+    }
+
+    private void Gaze(float speed)
+    {
+        gaze = Vector3.Slerp(gaze, (head.position - eye.position).normalized, 1f - Mathf.Exp(-speed * Time.deltaTime));
+    }
+
+    // ------------------------------------------------------------------ 4. inside
+    private IEnumerator Dark()
+    {
+        Part = 4;
+        if (voice != null) voice.Hush();
+        if (body != null) { Destroy(body.gameObject); body = null; }
+        if (beltA != null) Destroy(beltA.gameObject);
+        if (beltB != null) Destroy(beltB.gameObject);
+        muffle.cutoffFrequency = 22000f;
+        yield return Wait(0.9f);
+        if (!skip) PlayerFeel.Sound(ProcAudio.Gasp, 0.9f);
+        yield return Wait(0.8f);
+        float[] beats = { 0.34f, 0.27f, 0.5f, 0.24f, 0.24f, 0.55f };
+        foreach (float b in beats)
+        {
+            if (skip) yield break;
+            PlayerFeel.Sound(ProcAudio.Thud, Random.Range(0.55f, 0.9f));
+            yield return Wait(b);
+        }
+        if (!skip) PlayerFeel.Sound(ProcAudio.Gasp, 0.7f);
+        yield return Wait(0.5f);
+    }
+
+    // ------------------------------------------------------------------ 5. outside: he listens, and then he dances
+    private IEnumerator Outside()
+    {
+        Part = 5;
+        PlayerFeel.Eyes = 0f;
+        trayAt = 0f; tray.position = trayIn; door.localRotation = Quaternion.identity;
+        Vector3 stand = new Vector3(tray.position.x - 0.62f, floor, 15.62f);
+        PlaceHim(stand, Vector3.right);
+        anim.speed = 1f; Act("Male Standing Pose", 0f);
+        if (fx != null) { fx.bend = 26f; fx.stareAt = null; fx.stepsInScene = false; }
+        if (feet != null) { feet.hold = true; feet.Fresh(); }
+        LampsOn(morgueLamps, 5.5f, 7.5f);
+        foreach (Light l in lamps) if (l.enabled) l.transform.position += Vector3.down * 0.35f;
+
+        float ear = 1f, rap = 0f, dance = 0f, shush = 0f, camK = 0f;
+        Vector3 spot = new Vector3(tray.position.x - 0.10f, tray.position.y + 0.42f, 15.93f);
+        Vector3 look = spot; Vector3 doorRest = door.localEulerAngles;
+        rig.late = () =>
+        {
+            if (feet != null) feet.hold = ear > 0.01f;
+            if (ear > 0.001f)
+            {
+                // the ear on the steel, the eyes towards us
+                EnemyHorrorFX.PinFace(anim, head, spot, ear);
+                EnemyHorrorFX.LookStraight(anim, head, head.position + new Vector3(1f, -0.06f + 0.05f * Mathf.Sin(Time.time * 0.7f), -0.62f), -17f, ear);
+                EnemyHorrorFX.PinFace(anim, head, spot, ear);
+                JokerArms.Reach(anim, true, new Vector3(spot.x + 0.06f, spot.y + 0.10f, 16.04f), new Vector3(0.35f, 0.93f, 0.02f).normalized, Vector3.forward, new Vector3(-0.5f, -0.9f, -0.2f).normalized, ear);
+                for (int f = 1; f < 5; f++) JokerArms.Finger(anim, true, f, 3f, (f - 2.4f) * 7f, ear);
+                Vector3 fist = new Vector3(spot.x + 0.36f, spot.y - 0.20f, 15.90f + 0.10f * rap);
+                JokerArms.Reach(anim, false, fist, new Vector3(0.12f, 0.35f, 0.93f).normalized, new Vector3(-0.75f, -0.55f, 0.2f).normalized, new Vector3(0.5f, -0.9f, -0.4f).normalized, ear * (1f - shush));
+                for (int f = 1; f < 5; f++) JokerArms.Finger(anim, false, f, 78f, 0f, ear * (1f - shush));
+            }
+            // the camera glides away from him, all the time
+            Vector3 from = new Vector3(28.62f, tray.position.y + 0.52f, 14.45f), to = new Vector3(28.42f, tray.position.y + 1.22f, 9.75f);
+            float k = Mathf.SmoothStep(0f, 1f, 1f - Mathf.Pow(1f - camK, 1.6f));
+            Vector3 p = Vector3.Lerp(from, to, k) + new Vector3(Mathf.PerlinNoise(Time.time * 0.35f, 1f) - 0.5f, Mathf.PerlinNoise(Time.time * 0.4f, 7f) - 0.5f, 0f) * 0.03f;
+            eye.position = p;
+            eye.rotation = Quaternion.LookRotation(look - p);
+            key.transform.position = Vector3.Lerp(head.position + new Vector3(0.45f, 0.25f, -0.55f), anim.GetBoneTransform(HumanBodyBones.Hips).position + new Vector3(0.95f, 1.35f, -1.55f), dance);
+            key.range = Mathf.Lerp(1.9f, 5.2f, dance);
+        };
+
+        // ---- he listens, he knocks
+        AudioClip line = voice != null ? voice.Named("Joker_End_Knock") : null;
+        const float speaks = 1.5f; float speech = line != null ? line.length : 4.8f;
+        float listen = speaks + speech + 0.7f, total = listen + 15.5f;
+        bool spoke = false, pounds = false; int raps = 0;
+        AudioClip pound = Clip("TLC_Pound_Inside");
+        key.range = 1.9f; key.color = new Color(0.80f, 0.90f, 1f);
+        music.clip = Clip("TLC_Menu_MusicBox_02"); music.loop = true; music.volume = 0f; music.pitch = 0.94f; music.Play();
+        muffle.cutoffFrequency = 22000f;
+        float time = 0f;
+        for (float t = 0f; t < listen && !skip; t += Time.deltaTime)
+        {
+            float dt = Time.deltaTime; time += dt;
+            black = 1f - Ease(0f, 1.6f, t);
+            camK = time / total;
+            float said = t - speaks;
+            rap = Mathf.Max(Hit(0.12f, said), Hit(0.50f, said));
+            if (raps == 0 && said >= 0.12f) { raps = 1; PlayerFeel.Sound(ProcAudio.UiKnock, 0.8f); }
+            if (raps == 1 && said >= 0.50f) { raps = 2; PlayerFeel.Sound(ProcAudio.UiKnock, 0.8f); }
+            if (!spoke && t >= speaks) { spoke = true; Speak("Joker_End_Knock"); }
+            if (!pounds && said > 1.75f) { pounds = true; loop.clip = pound; loop.loop = true; loop.volume = 0.75f; loop.pitch = 1f; loop.Play(); loop.time = 2.0f; }
+            Rattle(doorRest, pounds ? 0.8f : 0f);
+            if (face != null) { face.grin = 0.12f + 0.75f * Ease(1.9f, 2.4f, said); }
+            look = Vector3.Lerp(look, head.position + new Vector3(0.18f, -0.02f, 0f), 1f - Mathf.Exp(-5f * dt));
+            cam.fieldOfView = 36f + 5f * Ease(0f, listen, t);
+            key.intensity = 0.38f * Ease(0f, 1.4f, t);
+            music.volume = 0.32f * Ease(speaks + 2.5f, listen, t);
+            Tubes(0, morgueLamps.Length, 1f, 0.08f);
+            yield return null;
+        }
+
+        System.Action pose = rig.late;
+        rig.late = () => { StayThere(); pose(); };
+
+        // ---- he lets go of the door, turns away and dances through the room
+        Vector3 floorTo = new Vector3(28.30f, floor, 14.75f);
+        Speak("Joker_Chuckle_02");
+        bool walks = false, danced = false, changed = false, bowed = false;
+        for (float t = 0f; time < total && !skip; t += Time.deltaTime)
+        {
+            float dt = Time.deltaTime; time += dt;
+            camK = Mathf.Min(1f, time / total);
+            ear = 1f - Ease(0.1f, 1.0f, t);
+            if (fx != null) fx.bend = Mathf.Lerp(26f, 0f, Ease(0.1f, 1.1f, t));
+            // three steps away from the door
+            Vector3 facing = Vector3.Slerp(Vector3.Slerp(Vector3.right, (floorTo - stand).normalized, Ease(0.7f, 1.4f, t)), Vector3.back, Ease(2.3f, 3.3f, t));
+            if (!walks && t > 0.95f) { walks = true; Act("Walking", 0.4f); if (fx != null) fx.stepsInScene = true; }
+            float g = Mathf.Clamp01((t - 1.1f) / 1.9f);
+            Vector3 p = Vector3.Lerp(stand, floorTo, Mathf.SmoothStep(0f, 1f, g));
+            if (t < 3.05f) e.position = p + Vector3.up * lift;
+            if (t < 5f) e.rotation = Quaternion.Slerp(e.rotation, Quaternion.LookRotation(facing), 1f - Mathf.Exp(-6f * dt));
+            enemy.KeepGrounded();
+            if (!danced && t > 2.75f) { danced = true; anim.speed = 1f; Act("Ballet", 0.55f); if (fx != null) fx.stepsInScene = false; }
+            if (!changed && t > 8.6f) { changed = true; FadeTo("Charleston", 0.6f); }
+            if (!bowed && t > 12.4f) { bowed = true; FadeTo("Bow", 0.6f); }
+            dance = Ease(1.0f, 4.2f, t);
+            // the knocking inside gets weaker
+            float weak = 1f - Ease(2.5f, 12f, t);
+            loop.volume = 0.62f * weak * weak; loop.pitch = Mathf.Lerp(0.9f, 1f, weak);
+            Rattle(doorRest, 0.6f * weak);
+            // the lamps go out one after the other, the farthest first; the one over the drawer stays the longest
+            for (int i = 0; i < morgueLamps.Length; i++)
+            {
+                float off = morgueLamps.Length > 1 && i == 0 ? 6.4f : 12.4f;
+                lampLight[hallLamps.Length + i] = 1f - Ease(off, off + 1.5f, t);
+            }
+            if (teal != null) teal.intensity = tealFull * (1f - Ease(9.2f, 11.0f, t));
+            key.intensity = Mathf.Lerp(0.38f, 1.9f, dance) * (1f - Ease(12.8f, 14.2f, t));
+            if (face != null) face.grin = 0.9f;
+            Vector3 hip = anim.GetBoneTransform(HumanBodyBones.Hips).position;
+            Vector3 mid = Vector3.Lerp(head.position + new Vector3(0.18f, -0.02f, 0f), new Vector3(Mathf.Lerp(hip.x, tray.position.x, 0.25f), floor + 1.12f, hip.z), Ease(0.2f, 3f, t));
+            look = Vector3.Lerp(look, mid, 1f - Mathf.Exp(-3f * dt));
+            cam.fieldOfView = 41f + 7f * Ease(0f, 5f, t);
+            music.volume = Mathf.Lerp(0.32f, 0.7f, Ease(0f, 3.5f, t));
+            black = Ease(total - 1.9f, total - 0.1f, time);
+            Tubes(0, morgueLamps.Length, 1f, 0.06f);
+            yield return null;
+        }
+        loop.Stop();
+        rig.late = null;
+    }
+
+    /// <summary>A new movement. BUG FIX: "Speed" says walk or stand; when it was forgotten he walked on the spot while he stood and spoke.</summary>
+    private void Act(string state, float fade)
+    {
+        anim.SetFloat("Speed", state == "Walking" ? 1.2f : 0f);
+        if (fade <= 0f) anim.Play(state, 0, 0f); else anim.CrossFadeInFixedTime(state, fade, 0);
+    }
+
+    // The dances travel over the floor inside their clips. When one goes over into the next one his body stays where it is.
+    private Vector3 there; private float thereFor;
+    private void FadeTo(string state, float fade)
+    {
+        there = anim.GetBoneTransform(HumanBodyBones.Hips).position; thereFor = fade + 0.05f;
+        Act(state, fade);
+    }
+    private void StayThere()
+    {
+        if (thereFor <= 0f) return;
+        thereFor -= Time.deltaTime;
+        Vector3 off = there - anim.GetBoneTransform(HumanBodyBones.Hips).position; off.y = 0f;
+        e.position += off;
+    }
+
+    private static float Hit(float at, float t) { return t < at - 0.16f || t > at + 0.18f ? 0f : t < at ? Mathf.SmoothStep(0f, 1f, (t - at + 0.16f) / 0.16f) : Mathf.SmoothStep(1f, 0f, (t - at) / 0.18f); }
+
+    /// <summary>The steel door trembles with the blows from inside.</summary>
+    private void Rattle(Vector3 rest, float k)
+    {
+        if (k <= 0f || loop.clip == null || !loop.isPlaying) { door.localEulerAngles = rest; return; }
+        loop.GetOutputData(wave, 0);
+        float s = 0f; foreach (float x in wave) s += x * x;
+        s = Mathf.Clamp01(Mathf.Sqrt(s / wave.Length) * 6f);
+        door.localRotation = Quaternion.Euler(0f, -Mathf.Abs(Mathf.Sin(Time.time * 47f)) * 0.55f * s * k, 0f);
+    }
+    private readonly float[] wave = new float[256];
+
+    // ------------------------------------------------------------------ the title
+    private IEnumerator FadeOut(float seconds)
+    {
+        float b = black, v = loop != null ? loop.volume : 0f, m = music != null ? music.volume : 0f;
+        for (float t = 0f; t < seconds; t += Time.deltaTime)
+        {
+            float k = Mathf.SmoothStep(0f, 1f, t / seconds);
+            black = Mathf.Lerp(b, 1f, k);
+            if (loop != null) loop.volume = v * (1f - k);
+            if (music != null) music.volume = m * (1f - k);
+            yield return null;
+        }
+        black = 1f;
+    }
+
+    private IEnumerator TheEnd()
+    {
+        Part = 6;
+        black = 1f;
+        if (rig != null) rig.late = null;
+        if (voice != null) voice.Hush();
+        if (loop != null) loop.Stop();
+        PlayerFeel.Eyes = 0f;
+        float m = music != null ? music.volume : 0f;
+        yield return null;
+        if (cam != null) { cam.cullingMask = 0; cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.black; }
+        if (enemy != null) enemy.gameObject.SetActive(false);
+        title = endTitle; titleLine = endLine;
+        const float length = 6.2f;
+        for (float t = 0f; t < length; t += Time.deltaTime)
+        {
+            titleAlpha = Ease(0.5f, 2.2f, t) * (1f - Ease(length - 1.4f, length - 0.1f, t));
+            if (music != null) music.volume = m * (1f - Ease(length - 2.2f, length, t));
+            yield return null;
+        }
+        titleAlpha = 0f; title = titleLine = "";
+        if (music != null) music.Stop();
+        yield return null;
+        IsPlaying = false; Part = 0;
+        if (!alone)
+        {
+            // the summary comes next: a black picture stays behind, the screen is given back
+            if (overlay != null) TLCCanvas.SetActive(overlay.cinematic, false);
+            yield break;
+        }
         Time.timeScale = 1f;
         IntroState.skipIntro = false;
         SceneLoader.Load(menuScene);
     }
 
-    // ------------------------------------------------------------------ setup
-    private bool SetupActors(Shots s)
+    // ------------------------------------------------------------------ set up
+    private Light teal; private float tealFull;
+
+    private bool SetUp()
     {
         enemy = FindAnyObjectByType<EnemyAI>(FindObjectsInactive.Include);
-        if (enemy == null) { CinematicAmbush.AmbushLog("[Ending] no enemy"); return false; }
+        if (enemy == null || stage == null || wheelBed == null || tray == null || door == null) return false;
         enemy.EnsureActive();
-        foreach (MonoBehaviour mb in enemy.GetComponentsInChildren<MonoBehaviour>())
-            if (mb is EnemyHorrorFX || mb is EnemyFootIK) mb.enabled = false;
+        e = enemy.transform; anim = enemy.enemyAnimator;
+        if (anim == null || !anim.isHuman) return false;
+        head = anim.GetBoneTransform(HumanBodyBones.Head);
+        fx = enemy.GetComponent<EnemyHorrorFX>(); face = enemy.GetComponent<JokerFace>(); feet = enemy.GetComponent<JokerFeet>(); voice = enemy.Voice;
+        if (fx != null) { fx.enabled = true; fx.stareAt = null; fx.bend = 0f; fx.faceWeight = 0f; }
+        if (feet != null) { feet.enabled = true; feet.weight = 1f; feet.hold = false; feet.freePace = false; feet.Fresh(); }
         NavMeshAgent agent = enemy.GetComponent<NavMeshAgent>();
-        if (agent != null) { rootLift = agent.baseOffset; agent.enabled = false; }
+        if (agent != null) { lift = agent.baseOffset; agent.enabled = false; }
+        enemy.BeginKillScene();
         enemy.enabled = false;
-        anim = enemy.enemyAnimator;
-        if (anim != null)
-        {
-            anim.applyRootMotion = false;
-            anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-            anim.speed = 1f;
-            anim.ResetTrigger("Attack"); anim.ResetTrigger("Tease");
-        }
-        foreach (AudioSource a in enemy.GetComponentsInChildren<AudioSource>()) a.Stop();
+        anim.applyRootMotion = false; anim.cullingMode = AnimatorCullingMode.AlwaysAnimate; anim.speed = 1f;
+        anim.SetFloat("WalkGait", 0f); anim.SetFloat("Speed", 1.2f);
 
-        if (s.door != null) s.door.OpenForCinematic();
-
-        // the player: hidden, frozen, headlamp off
+        // the player himself is gone, his double lies on the bed
         PlayerController pc = FindAnyObjectByType<PlayerController>();
         Camera src = pc != null ? pc.GetComponentInChildren<Camera>(true) : Camera.main;
         if (pc != null)
@@ -457,227 +723,253 @@ public class ConsumedEndingCinematic : MonoBehaviour
             foreach (AudioSource a in pc.GetComponentsInChildren<AudioSource>()) a.Stop();
             CharacterController cc = pc.GetComponent<CharacterController>();
             if (cc != null) cc.enabled = false;
-            pc.transform.position = s.cellCenter + Vector3.down * 30f;   // out of every shot
+            pc.transform.position = tray.position + Vector3.down * 30f;
         }
 
-        // its own camera, every other camera and every UI canvas off
-        GameObject camGo = new GameObject("CinematicCamera");
-        cam = camGo.AddComponent<Camera>();
+        stage.SetActive(true);
+        foreach (Renderer r in hide) if (r != null) r.enabled = false;
+        trayIn = tray.position;
+
+        // an own camera; every other camera and canvas is off
+        GameObject g = new GameObject("CinematicCamera");
+        cam = g.AddComponent<Camera>(); eye = g.transform;
         if (src != null) cam.CopyFrom(src);
-        cam.targetTexture = null;
-        cam.rect = new Rect(0, 0, 1, 1);
-        cam.depth = 100;
-        cam.nearClipPlane = 0.05f;
-        cam.farClipPlane = 120f;
+        cam.targetTexture = null; cam.rect = new Rect(0f, 0f, 1f, 1f); cam.depth = 100f; cam.nearClipPlane = 0.03f; cam.farClipPlane = 80f;
+        cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.black;
         int ui = LayerMask.NameToLayer("UI");
         cam.cullingMask = ui >= 0 ? ~(1 << ui) : ~0;
-        cam.fieldOfView = 55f;
+        UniversalAdditionalCameraData mine = cam.GetUniversalAdditionalCameraData();
+        if (src != null)
+        {
+            UniversalAdditionalCameraData his = src.GetUniversalAdditionalCameraData();
+            mine.volumeLayerMask = his.volumeLayerMask; mine.antialiasing = his.antialiasing; mine.antialiasingQuality = his.antialiasingQuality; mine.dithering = his.dithering;
+        }
+        mine.renderPostProcessing = true; mine.renderShadows = true;
         cam.enabled = true;
-        camGo.AddComponent<AudioListener>();
-        muffle = camGo.AddComponent<AudioLowPassFilter>();
-        muffle.cutoffFrequency = 22000f;
-        sfx = camGo.AddComponent<AudioSource>();
-        sfx.playOnAwake = false; sfx.spatialBlend = 0f;
-        overlay = TLCCanvas.Ensure();
+        g.AddComponent<AudioListener>();
+        muffle = g.AddComponent<AudioLowPassFilter>(); muffle.cutoffFrequency = 22000f;
+        sfx = Source(g); loop = Source(g); music = Source(g); music.bypassListenerEffects = true;
         foreach (Camera c in FindObjectsByType<Camera>(FindObjectsInactive.Exclude)) if (c != cam) c.enabled = false;
-        foreach (AudioListener al in FindObjectsByType<AudioListener>(FindObjectsInactive.Exclude)) if (al.gameObject != camGo) al.enabled = false;
-        foreach (Canvas cv in FindObjectsByType<Canvas>(FindObjectsInactive.Exclude)) if (cv.isRootCanvas && cv.GetComponent<TLCCanvas>() == null) cv.enabled = false;
+        foreach (AudioListener al in FindObjectsByType<AudioListener>(FindObjectsInactive.Exclude)) if (al.gameObject != g) al.enabled = false;
+        overlay = TLCCanvas.Ensure();
+        foreach (Canvas cv in FindObjectsByType<Canvas>(FindObjectsInactive.Exclude)) if (cv.isRootCanvas && cv.GetComponent<TLCCanvas>() == null && cv.GetComponent<FilmSkip>() == null) cv.enabled = false;
 
-        // soft cold key light on the camera + rim light over the clown (no shadows = no lag)
-        keyLight = MakeLight("CinematicKeyLight", camGo.transform, new Color(0.7f, 0.76f, 0.9f), 1.3f, 6f);
-        keyLight.transform.localPosition = new Vector3(0.3f, 0.4f, 0.1f);
-        rimLight = MakeLight("CinematicRimLight", enemy.transform, new Color(0.85f, 0.88f, 1f), 2f, 4f);
-        rimLight.transform.localPosition = new Vector3(0f, 2.4f, -0.7f);
+        rig = new GameObject("[Last Scene]").AddComponent<SceneRig>();
+        key = MakeLight("Key", rig.transform, new Color(0.8f, 0.88f, 1f), 0f, 1.6f);
 
-        // his voice comes from his mouth
-        if (voiceClip == null) voiceClip = Resources.Load<AudioClip>("HorrorAudio/Joker_You_Stay_Here");
-        voice = enemy.gameObject.AddComponent<AudioSource>();
-        voice.playOnAwake = false;
-        voice.spatialBlend = 0.6f;
-        voice.minDistance = 2f;
-        voice.volume = voiceVolume;
+        // the lamps of the stage; whatever burns here in the game is out (only the cold work lamp in the corner stays)
+        foreach (Light l in FindObjectsByType<Light>(FindObjectsInactive.Exclude))
+        {
+            if (l.type == LightType.Directional || l == key || l.transform.IsChildOf(stage.transform)) continue;
+            Vector3 p = l.transform.position;
+            if (p.y > tray.position.y + 3.2f || p.y < tray.position.y - 1.5f || p.x < 19f) continue;
+            if (teal == null && Vector3.Distance(p, new Vector3(26.47f, -1.72f, 12.24f)) < 0.6f) { teal = l; tealFull = 1.5f; l.intensity = tealFull; continue; }
+            l.enabled = false;
+        }
+        lamps.Clear(); tubes.Clear(); lampLight.Clear();
+        foreach (Transform[] set in new[] { hallLamps, morgueLamps })
+            foreach (Transform t in set)
+            {
+                Light l = MakeLight("Lamp Light", t, new Color(0.86f, 0.95f, 1f), 0f, 5f);
+                l.transform.position = t.position + Vector3.down * 0.30f;
+                lamps.Add(l); lampLight.Add(0f);
+                Renderer r = t.GetComponentInChildren<Renderer>();
+                tubes.Add(r != null ? r.material : null);
+            }
         return true;
     }
 
-    private float PlayVoice()
+    private AudioSource Source(GameObject g)
     {
-        if (voice != null && voiceClip != null) { voice.clip = voiceClip; voice.Play(); return Mathf.Max(3f, voiceClip.length); }
-        if (enemy != null) enemy.PlayTeaseLine();
-        return 4.2f;
+        GameObject o = new GameObject("Sound");                 // not on the camera itself: its filter would sit on the source as well
+        o.transform.SetParent(g.transform, false);
+        AudioSource a = o.AddComponent<AudioSource>();
+        a.playOnAwake = false; a.spatialBlend = 0f; a.priority = 10;
+        return a;
     }
 
     private static Light MakeLight(string n, Transform parent, Color c, float intensity, float range)
     {
-        GameObject g = new GameObject(n);
-        g.transform.SetParent(parent, false);
-        Light l = g.AddComponent<Light>();
+        Light l = new GameObject(n).AddComponent<Light>();
+        l.transform.SetParent(parent, false);
         l.type = LightType.Point; l.color = c; l.intensity = intensity; l.range = range; l.shadows = LightShadows.None;
         return l;
     }
 
-    // ------------------------------------------------------------------ camera
-    private void SetCam(Vector3 pos, Vector3 target, float fov)
+    // ------------------------------------------------------------------ lamps
+    private float strong = 2f;
+    private void LampsOn(Transform[] set, float intensity, float range)
     {
-        if (cam == null) return;
-        cam.transform.position = pos;
-        cam.transform.rotation = ClampPitch(Quaternion.LookRotation(target - pos));
-        cam.fieldOfView = fov;
-        camVel = Vector3.zero;
+        strong = intensity;
+        int from = set == hallLamps ? 0 : hallLamps.Length;
+        for (int i = 0; i < set.Length; i++) { lampLight[from + i] = 1f; lamps[from + i].range = range; lamps[from + i].enabled = true; }
+        current = from;
     }
-
-    /// <summary>Smooth camera: damped position, eased rotation, pitch limited so it never stares at the ceiling.</summary>
-    private void Frame(Vector3 pos, Vector3 target, float fov, float rotSharpness, float smoothTime = 0.35f)
+    private void LampsOff(Transform[] set)
     {
-        if (cam == null) return;
-        float dt = Time.deltaTime, tt = Time.time;
-        Vector3 p = Vector3.SmoothDamp(cam.transform.position - ShakeOffset(lastShakeTime), pos, ref camVel, smoothTime, 6f, dt);
-        lastShakeTime = tt;
-        cam.transform.position = p + ShakeOffset(tt);
-        Quaternion want = ClampPitch(Quaternion.LookRotation((target - p).sqrMagnitude > 0.001f ? target - p : cam.transform.forward));
-        float roll = shakeAmp > 0f ? (Mathf.PerlinNoise(tt * 14f, 9f) - 0.5f) * 5f * shakeAmp : 0f;
-        want *= Quaternion.Euler(0f, 0f, roll + extraRoll);
-        cam.transform.rotation = Quaternion.Slerp(cam.transform.rotation, want, 1f - Mathf.Exp(-rotSharpness * dt));
-        cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, fov, 1f - Mathf.Exp(-2f * dt));
+        int from = set == hallLamps ? 0 : hallLamps.Length;
+        for (int i = 0; i < set.Length; i++) { lampLight[from + i] = 0f; lamps[from + i].intensity = 0f; lamps[from + i].enabled = false; Glow(from + i, 0f); }
     }
+    private int current;
 
-    private float lastShakeTime;
-    private Vector3 ShakeOffset(float tt)
+    /// <summary>Old neon tubes: a soft hum in the light, now and then a short dip - never a strobe.</summary>
+    private void Tubes(int first, int count, float k, float nervous)
     {
-        if (shakeAmp <= 0f) return Vector3.zero;
-        return new Vector3(Mathf.PerlinNoise(tt * 18f, 1f) - 0.5f, Mathf.PerlinNoise(tt * 19f, 5f) - 0.5f, 0f) * 0.05f * shakeAmp;
-    }
-
-    private static Quaternion ClampPitch(Quaternion q)
-    {
-        Vector3 e = q.eulerAngles;
-        float pitch = e.x > 180f ? e.x - 360f : e.x;      // negative = looking up
-        pitch = Mathf.Clamp(pitch, -38f, 20f);
-        return Quaternion.Euler(pitch, e.y, 0f);
-    }
-
-    // ------------------------------------------------------------------ enemy
-    private static Vector3 Head(Vector3 floorPos) => floorPos + Vector3.up * 1.55f;
-
-    private Vector3 FaceOfEnemy(Vector3 floorPos)
-    {
-        Transform hb = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Head) : null;
-        Vector3 h = hb != null ? hb.position : Head(floorPos);
-        smoothFace = smoothFace == Vector3.zero ? h : Vector3.Lerp(smoothFace, h, 1f - Mathf.Exp(-6f * Time.deltaTime));
-        return smoothFace;
-    }
-    private Vector3 smoothFace;
-
-    private void PlaceEnemy(Vector3 floorPos, Vector3 facing)
-    {
-        if (enemy == null) return;
-        enemy.transform.position = floorPos + Vector3.up * rootLift;
-        FaceEnemy(facing);
-        enemy.KeepGrounded();
-    }
-
-    private void MoveEnemy(Vector3 floorPos, Vector3 facing)
-    {
-        if (enemy == null) return;
-        enemy.transform.position = floorPos + Vector3.up * rootLift;
-        facing.y = 0f;
-        if (facing.sqrMagnitude > 0.001f)
-            enemy.transform.rotation = Quaternion.Slerp(enemy.transform.rotation, Quaternion.LookRotation(facing.normalized), 1f - Mathf.Exp(-6f * Time.deltaTime));
-        enemy.KeepGrounded();
-    }
-
-    private void FaceEnemy(Vector3 facing)
-    {
-        facing.y = 0f;
-        if (enemy != null && facing.sqrMagnitude > 0.001f) enemy.transform.rotation = Quaternion.LookRotation(facing.normalized);
-    }
-
-    private void Pose(string state, float speed)
-    {
-        if (anim == null || anim.runtimeAnimatorController == null) return;
-        anim.SetFloat("Speed", speed);
-        anim.CrossFadeInFixedTime(state, 0.3f);
-    }
-
-    private IEnumerator WalkTo(Vector3 from, Vector3 to, float speed, System.Action<Vector3> each)
-    {
-        float dur = Mathf.Max(0.4f, Vector3.Distance(from, to) / speed);
-        if (anim != null) anim.speed = Mathf.Clamp(speed / 1.07f, 0.7f, 1.4f);
-        float t = 0f;
-        while (t < dur && !skipRequested)
+        for (int i = 0; i < count; i++)
         {
-            t += Time.deltaTime;
-            Vector3 pos = Vector3.Lerp(from, to, Mathf.Clamp01(t / dur));
-            MoveEnemy(pos, to - from);
-            each?.Invoke(pos);
-            yield return null;
-        }
-        if (anim != null) anim.speed = 1f;
-    }
-
-    private IEnumerator Wait(float sec) { float t = 0f; while (t < sec && !skipRequested) { t += Time.deltaTime; yield return null; } }
-
-    // ------------------------------------------------------------------ lights
-    private static List<Light> LightsNear(Vector3 c, float radius, Vector3? exclude)
-    {
-        List<Light> list = new List<Light>();
-        foreach (Light l in FindObjectsByType<Light>(FindObjectsInactive.Exclude))
-        {
-            if (!l.enabled || l.type == LightType.Directional) continue;
-            Vector3 p = l.transform.position;
-            if (Mathf.Abs(p.y - c.y) > 5f) continue;
-            if (new Vector2(p.x - c.x, p.z - c.z).magnitude > radius) continue;
-            if (exclude.HasValue && new Vector2(p.x - exclude.Value.x, p.z - exclude.Value.z).magnitude < 3f) continue;
-            if (l.GetComponentInParent<PlayerController>() != null || l.name.StartsWith("Cinematic")) continue;
-            list.Add(l);
-        }
-        return list;
-    }
-
-    // stepped flicker (changes ~14 times a second, not every frame - smoother and cheaper)
-    private readonly Dictionary<Light, float> baseIntensity = new Dictionary<Light, float>();
-    private float nextFlicker;
-    private void Flicker(List<Light> lights, float strength)
-    {
-        if (Time.time < nextFlicker) return;
-        nextFlicker = Time.time + 0.07f;
-        foreach (Light l in lights)
-        {
-            if (l == null || !l.enabled) continue;
-            if (!baseIntensity.ContainsKey(l)) baseIntensity[l] = l.intensity;
-            l.intensity = baseIntensity[l] * (Random.value < strength * 0.45f ? 0.12f : 1f);
+            int n = current + first + i;
+            float dip = Mathf.PerlinNoise(Time.time * 3.1f, n * 7.3f), fast = Mathf.PerlinNoise(Time.time * 21f, n * 3.1f);
+            float f = 1f - nervous * fast - (dip > 0.78f ? (dip - 0.78f) * 3f * fast : 0f);
+            float v = Mathf.Clamp01(f) * lampLight[n] * k;
+            lamps[n].intensity = strong * v;
+            Glow(n, v);
         }
     }
+    private void Glow(int n, float v) { if (tubes[n] != null) tubes[n].SetColor("_EmissionColor", new Color(0.86f, 0.95f, 1f) * (2.4f * v)); }
 
-    // ------------------------------------------------------------------ route
-    private static List<Vector3> Route(Vector3 a, Vector3 b)
+    // ------------------------------------------------------------------ me on my back
+    /// <summary>The double lies here: 'top' = under the back of the head, 'dir' = towards the feet.</summary>
+    private void Lie(Vector3 top, Vector3 dir, float struggle)
     {
-        List<Vector3> r = new List<Vector3>();
-        NavMeshPath p = new NavMeshPath();
-        if (NavMesh.CalculatePath(a, b, NavMesh.AllAreas, p) && p.status == NavMeshPathStatus.PathComplete && p.corners.Length > 1) r.AddRange(p.corners);
-        else { r.Add(a); r.Add(b); }
-        return r;
-    }
-
-    private static Vector3 AlongRoute(List<Vector3> r, float d, out Vector3 dir)
-    {
-        dir = r[1] - r[0];
-        for (int i = 1; i < r.Count; i++)
+        if (body == null) return;
+        Animator a = body.Anim;
+        Transform t = body.transform, hips = a.GetBoneTransform(HumanBodyBones.Hips);
+        t.rotation = Quaternion.LookRotation(dir);
+        float q = Time.time * 9f;
+        Vector3 pull = new Vector3(Mathf.PerlinNoise(q, 1f) - 0.5f, Mathf.Max(0f, Mathf.PerlinNoise(q, 5f) - 0.35f), Mathf.PerlinNoise(q, 9f) - 0.5f) * struggle;
+        Vector3 h = top + dir * 0.80f + Vector3.up * (0.125f + pull.y * 0.10f) + t.right * pull.x * 0.05f;
+        t.position += h - hips.position;
+        for (int i = 0; i < 2; i++)
         {
-            float seg = Vector3.Distance(r[i - 1], r[i]);
-            if (d <= seg || i == r.Count - 1)
+            bool left = i == 0; float s = left ? -1f : 1f;
+            Transform up = a.GetBoneTransform(left ? HumanBodyBones.LeftUpperLeg : HumanBodyBones.RightUpperLeg), low = a.GetBoneTransform(left ? HumanBodyBones.LeftLowerLeg : HumanBodyBones.RightLowerLeg), foot = a.GetBoneTransform(left ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot), toe = a.GetBoneTransform(left ? HumanBodyBones.LeftToes : HumanBodyBones.RightToes);
+            Vector3 ankle = new Vector3(h.x, top.y + 0.085f, h.z) + dir * (0.80f - 0.03f * Mathf.Abs(pull.z)) + t.right * s * 0.115f;
+            JokerFeet.Bend(up, low, foot, ankle, t.right);
+            if (toe != null)
             {
-                dir = r[i] - r[i - 1];
-                return Vector3.Lerp(r[i - 1], r[i], seg > 0.001f ? Mathf.Clamp01(d / seg) : 1f);
+                Vector3 now = toe.position - foot.position, want = (Vector3.up * 0.92f + dir * 0.42f + t.right * s * 0.28f).normalized;
+                foot.rotation = Quaternion.FromToRotation(now, want) * foot.rotation;
             }
+            Vector3 wrist = new Vector3(h.x, top.y + 0.075f + 0.05f * pull.y, h.z) + dir * (0.02f + 0.05f * pull.z) + t.right * s * (0.275f + 0.02f * pull.x);
+            JokerArms.Reach(a, left, wrist, (dir - t.right * s * 0.12f).normalized, Vector3.down, (t.right * s + Vector3.down * 0.3f).normalized);
+            for (int f = 1; f < 5; f++) JokerArms.Finger(a, left, f, 16f + 40f * struggle * Mathf.PerlinNoise(q * 0.6f, f + 3f * i), 0f);
+        }
+    }
+
+    private Vector3 MyEyes(Vector3 dir)
+    {
+        if (body == null) return eye.position;
+        float lifted = Mathf.SmoothStep(0f, 1f, Vector3.Dot(gaze.normalized, dir));         // to see my feet I lift my head
+        return body.Head.position + Vector3.up * (0.125f + 0.13f * lifted) + dir * (-0.045f + 0.07f * lifted);
+    }
+
+    /// <summary>A head on its back: the picture's "up" is the crown of the head when I look at the ceiling, and up when I look at my feet.</summary>
+    private void LieCam(Vector3 eyes, Vector3 crown, float roll)
+    {
+        float breath = Mathf.Sin(Time.time * 3.1f) * 0.0035f;
+        eye.position = eyes + Vector3.up * breath;
+        Vector3 g = gaze.normalized;
+        Vector3 up = Vector3.up * Mathf.Sqrt(Mathf.Max(0f, 1f - g.y * g.y)) * (Vector3.Dot(g, -crown) >= 0f ? 1f : -1f) + crown * g.y;
+        // beside my head there is no "back": blend, so the picture never flips over
+        float across = Mathf.Abs(Vector3.Dot(g, -crown));
+        if (g.y > 0.2f) up = Vector3.up * Vector3.Dot(g, -crown) + crown * g.y;
+        else if (across < 0.2f) up = Vector3.up;
+        Quaternion q = Quaternion.LookRotation(g, up);
+        float n = Time.time * 0.8f;
+        eye.rotation = q * Quaternion.Euler((Mathf.PerlinNoise(n, 2f) - 0.5f) * 1.3f, (Mathf.PerlinNoise(n, 6f) - 0.5f) * 1.3f, roll + (Mathf.PerlinNoise(n, 11f) - 0.5f) * 1.6f);
+    }
+
+    /// <summary>A leather belt over the body, from edge to edge.</summary>
+    private Transform Strap(Transform parent, float width, float high)
+    {
+        const int n = 24; const float half = 0.036f;
+        Vector3[] v = new Vector3[(n + 1) * 2]; Vector2[] uv = new Vector2[v.Length]; List<int> tri = new List<int>();
+        for (int i = 0; i <= n; i++)
+        {
+            float x = i / (float)n * 2f - 1f, y = high * (1f - Mathf.Pow(Mathf.Abs(x), 4.2f));
+            v[i * 2] = new Vector3(x * width * 0.5f, y, -half); v[i * 2 + 1] = new Vector3(x * width * 0.5f, y, half);
+            uv[i * 2] = new Vector2(i / (float)n * 5f, 0f); uv[i * 2 + 1] = new Vector2(i / (float)n * 5f, 0.4f);
+            if (i == n) break;
+            int a = i * 2;
+            tri.AddRange(new[] { a, a + 1, a + 2, a + 1, a + 3, a + 2, a, a + 2, a + 1, a + 1, a + 2, a + 3 });
+        }
+        Mesh m = new Mesh { name = "Strap", vertices = v, uv = uv, triangles = tri.GetRange(0, tri.Count).ToArray() };
+        m.RecalculateNormals(); m.RecalculateBounds();
+        Vector3[] nor = new Vector3[v.Length];
+        for (int i = 0; i < nor.Length; i++) nor[i] = new Vector3(v[i].x * 1.2f, 0.6f, 0f).normalized;
+        m.normals = nor;
+        GameObject g = new GameObject("Strap", typeof(MeshFilter), typeof(MeshRenderer));
+        g.GetComponent<MeshFilter>().sharedMesh = m;
+        g.GetComponent<MeshRenderer>().sharedMaterial = strapMaterial;
+        g.transform.position = parent.position;
+        return g.transform;
+    }
+
+    // ------------------------------------------------------------------ him
+    private void PlaceHim(Vector3 at, Vector3 facing)
+    {
+        e.SetPositionAndRotation(at + Vector3.up * lift, Quaternion.LookRotation(facing));
+        enemy.KeepGrounded();
+        if (feet != null) feet.Fresh();
+    }
+
+    private void MoveHim(Vector3 at, Vector3 facing)
+    {
+        e.position = at + Vector3.up * lift;
+        e.rotation = Quaternion.Slerp(e.rotation, Quaternion.LookRotation(facing), 1f - Mathf.Exp(-7f * Time.deltaTime));
+        enemy.KeepGrounded();
+    }
+
+    private void Hands(bool on)
+    {
+        JokerTalk t = enemy.GetComponent<JokerTalk>();
+        if (t != null) t.inScene = on;
+    }
+
+    private void Speak(string clip)
+    {
+        AudioClip c = voice != null ? voice.Named(clip) : null;
+        if (c != null) voice.Speak(c, 1f);
+    }
+
+    // ------------------------------------------------------------------ small tools
+    private static AudioClip Clip(string n) { return Resources.Load<AudioClip>("HorrorAudio/" + n); }
+    private static float Ease(float a, float b, float t) { return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a, b, t)); }
+    /// <summary>0 at a, 1 in the middle, 0 at b.</summary>
+    private static float Bump(float a, float b, float t) { return t <= a || t >= b ? 0f : 0.5f - 0.5f * Mathf.Cos((t - a) / (b - a) * Mathf.PI * 2f); }
+    private IEnumerator Wait(float seconds) { for (float t = 0f; t < seconds && !skip; t += Time.deltaTime) yield return null; }
+
+    private static Bounds BoundsOf(Transform t)
+    {
+        Renderer[] r = t.GetComponentsInChildren<Renderer>();
+        Bounds b = r[0].bounds;
+        foreach (Renderer x in r) b.Encapsulate(x.bounds);
+        return b;
+    }
+
+    private static float FloorAt(Vector3 from)
+    {
+        float best = from.y - 1.4f, bestD = 99f;
+        foreach (RaycastHit h in Physics.RaycastAll(from, Vector3.down, 4f, ~0, QueryTriggerInteraction.Ignore))
+            if (h.normal.y > 0.7f && h.distance < bestD && h.collider.name.ToLower().Contains("floor")) { best = h.point.y; bestD = h.distance; }
+        return best;
+    }
+
+    /// <summary>A place on the way through these points, with the corners rounded off by the turning speed of the walker.</summary>
+    private static Vector3 Along(Vector3[] w, float d, out Vector3 dir)
+    {
+        dir = (w[1] - w[0]).normalized;
+        for (int i = 1; i < w.Length; i++)
+        {
+            float seg = Vector3.Distance(w[i - 1], w[i]);
+            dir = (w[i] - w[i - 1]).normalized;
+            if (d <= seg || i == w.Length - 1) return Vector3.Lerp(w[i - 1], w[i], seg > 0.001f ? Mathf.Clamp01(d / seg) : 1f);
             d -= seg;
         }
-        return r[r.Count - 1];
+        return w[w.Length - 1];
     }
 
-    // ------------------------------------------------------------------ overlay
-    // ------------------------------------------------------------------ overlay: real objects on the TLC_UI canvas (CinematicOverlay)
-    private TLCCanvas overlay;
-
+    // ------------------------------------------------------------------ overlay (TLC_UI / CinematicOverlay)
     private void LateUpdate()
     {
         if (!IsPlaying) return;
@@ -688,41 +980,16 @@ public class ConsumedEndingCinematic : MonoBehaviour
         TLCCanvas.SetActive(o.hud, false);
         TLCCanvas.SetActive(o.objectivePanel, false);
         o.cinematic.transform.SetAsLastSibling();
-
         o.cineBlack.color = new Color(0f, 0f, 0f, black);
-        o.cineBlood.color = new Color(1f, 1f, 1f, bloodAlpha);
-        o.cineRed.color = new Color(0.55f, 0f, 0f, redFlash * 0.75f);
-        float lidH = eyelid > 0f ? eyelid * 540f + 150f : 0f;      // canvas space is 1080 high
-        o.lidTop.rectTransform.sizeDelta = new Vector2(0f, lidH);
-        o.lidBottom.rectTransform.sizeDelta = new Vector2(0f, lidH);
-
-        TLCCanvas.SetText(o.cineSubtitle, subtitle);
+        o.cineBlood.color = Color.clear; o.cineRed.color = Color.clear;
+        o.lidTop.rectTransform.sizeDelta = o.lidBottom.rectTransform.sizeDelta = Vector2.zero;
+        TLCCanvas.SetText(o.cineSubtitle, Time.unscaledTime < Subtitles.Until ? Subtitles.Current : "");
         TLCCanvas.SetText(o.cineTitle, title);
-        TLCCanvas.SetText(o.cineTitleLine, string.IsNullOrEmpty(title) ? "" : titleLine);
+        TLCCanvas.SetText(o.cineTitleLine, titleLine);
         if (!string.IsNullOrEmpty(title))
         {
             o.cineTitle.color = new Color(0.72f, 0.18f, 0.1f, titleAlpha);
             o.cineTitleLine.color = new Color(0.85f, 0.8f, 0.72f, titleAlpha);
         }
-        TLCCanvas.SetActive(o.cineSkip.gameObject, Time.time - startTime > 2f && string.IsNullOrEmpty(title));
     }
-
-
-
-#if UNITY_EDITOR
-    private void OnDrawGizmosSelected()
-    {
-        string[] names = { "CamCell", "EnemyDoor", "EnemyStand", "CamCorridor", "WalkEnd" };
-        Color[] cols = { Color.cyan, Color.red, new Color(1f, 0.5f, 0f), Color.green, Color.magenta };
-        for (int i = 0; i < names.Length; i++)
-        {
-            Transform m = transform.Find(names[i]);
-            if (m == null) continue;
-            Gizmos.color = cols[i];
-            Gizmos.DrawWireSphere(m.position, 0.2f);
-            if (i == 1 || i == 2 || i == 4) Gizmos.DrawLine(m.position, m.position + Vector3.up * 1.8f);
-            UnityEditor.Handles.Label(m.position + Vector3.up * 0.3f, names[i]);
-        }
-    }
-#endif
 }

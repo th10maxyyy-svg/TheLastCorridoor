@@ -20,7 +20,7 @@ public class SmashableJar : MonoBehaviour, IInteractable
 
     public string GetInteractPrompt()
     {
-        return "Press E to Pick Up Jar (Drop to Smash)";
+        return "Press E to take the jar   (it smashes when you drop it)";
     }
 
     public void Interact(PlayerStats playerStats)

@@ -40,6 +40,7 @@ public class SaveData
     public string itemsFoundCSV = "";        // display names of every item the player has picked up at least once
     public int timesHidden = 0;
     public int taserShots = 0;
+    public float health = 0f;                // at the last checkpoint (0 = not stored: full) - loading a save must not heal
     public string savedAt = "";              // real-world time of the last write (shown in the save list)
 
     // FR_08 / FR_40 / FR_64
@@ -165,6 +166,10 @@ public class SaveManager : MonoBehaviour
         return TrySavePlayerCheckpoint(true);
     }
 
+    /// <summary>False for a save that was written before the player woke up (he left during the film). Loading it without the intro would leave him
+    /// in the locked room of the projector, so the film has to run again.</summary>
+    public bool HasPlayerPosition => currentSaveData != null && GetVector3(currentSaveData.playerPosition) != Vector3.zero;
+
     /// <summary>True while the player is inside the game level (not in the main menu).</summary>
     public bool IsInGameLevel => RespawnManager.instance != null && !suppressAutoSave;
 
@@ -252,6 +257,9 @@ public class SaveManager : MonoBehaviour
                 break;
             }
         }
+
+        PlayerStats body = FindAnyObjectByType<PlayerStats>();
+        currentSaveData.health = body != null && !body.IsDead() ? body.GetHealth() : 0f;
 
         // RespawnManager adds +1m on load (for the floor-level basement point) - compensate so we come back where we stood
         Vector3 pos = lastGoodPos - Vector3.up * 0.9f;
@@ -563,6 +571,7 @@ public class SaveManager : MonoBehaviour
     public void DecreaseLife()
     {
         currentSaveData.lives = Mathf.Max(0, currentSaveData.lives - 1);
+        currentSaveData.health = 0f;          // he wakes up with full health
         // Save immediately when losing a life so they can't cheat by Alt+F4
         WriteToFile();
     }
@@ -572,6 +581,7 @@ public class SaveManager : MonoBehaviour
     // ------------------------------------------------------------------ file IO
     private void WriteToFile()
     {
+        if (suppressAutoSave) return;      // the game is over: nothing may bring the wiped save back (RESUME would start an empty game)
         RefreshDroppedPositions();
         currentSaveData.savedAt = System.DateTime.Now.ToString("yyyy-MM-dd HH:mm");
         WriteSaveFileSafe(SaveFilePath, currentSaveData);

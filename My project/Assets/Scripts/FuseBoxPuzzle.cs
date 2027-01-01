@@ -51,9 +51,10 @@ public class FuseBoxPuzzle : MonoBehaviour, IInteractable
 
     public string GetInteractPrompt()
     {
-        if (isComplete) return "System Restored.";
+        if (isComplete) return "The power is back";
         
-        return "Press E to insert Fuse (" + insertedFuses + "/" + requiredFuses + ")";
+        string n = requiredFuses > 1 ? "   " + insertedFuses + " / " + requiredFuses : "";
+        return (GameProgress.InHand(fuseItemName) ? "Press E to put the fuse in" : "A fuse is missing") + n;
     }
 
     public void Interact(PlayerStats playerStats)

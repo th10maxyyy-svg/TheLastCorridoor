@@ -20,9 +20,9 @@ using UnityEngine.AI;
 public class HorrorDirector : MonoBehaviour
 {
     [Header("Event timing (seconds)")]
-    public float calmInterval = 85f;       // between events when nothing is happening
-    public float tenseInterval = 22f;      // between events at maximum tension
-    public float stillnessTime = 30f;      // standing still this long makes the asylum react
+    public float calmInterval = 55f;       // between events when nothing is happening
+    public float tenseInterval = 20f;      // between events at maximum tension
+    public float stillnessTime = 24f;      // standing still this long makes the asylum react
 
     [Header("Ranges (meters)")]
     public float lightRange = 14f;
@@ -41,7 +41,6 @@ public class HorrorDirector : MonoBehaviour
     private bool busy;
     private System.Random rng;
 
-    private static AudioClip knockClip, whisperClip, creakClip, thudClip;
 
     void Start()
     {
@@ -76,6 +75,7 @@ public class HorrorDirector : MonoBehaviour
         {
             switch (enemy.State)
             {
+                case EnemyAI.AIState.Torment:
                 case EnemyAI.AIState.Chase: t += 0.6f; break;
                 case EnemyAI.AIState.Search:
                 case EnemyAI.AIState.InvestigateSound: t += 0.35f; break;
@@ -90,7 +90,7 @@ public class HorrorDirector : MonoBehaviour
 
     private bool CanRun()
     {
-        if (player == null || !player.enabled || player.isDead || player.isCinematicPlaying) return false;
+        if (player == null || !player.enabled || player.isDead || player.isCinematicPlaying || player.InShow) return false;
         if (stats != null && stats.IsDead()) return false;
         if (Time.timeScale <= 0f || KeypadController.IsAnyKeypadOpen || GameUI.IsSummaryOpen) return false;
         if (GameManager.instance != null && GameManager.instance.IsGameOver()) return false;
@@ -100,7 +100,7 @@ public class HorrorDirector : MonoBehaviour
     void Update()
     {
         FindRefs();
-        if (!CanRun() || busy) return;
+        if (!CanRun() || busy || BigScares.Playing || (enemy != null && enemy.State == EnemyAI.AIState.Torment)) return;
 
         Tension = ComputeTension();
 
@@ -254,81 +254,16 @@ public class HorrorDirector : MonoBehaviour
         Rigidbody target = candidates[rng.Next(candidates.Count)];
         Vector3 push = new Vector3((float)rng.NextDouble() - 0.5f, 0.3f, (float)rng.NextDouble() - 0.5f).normalized;
         target.AddForce(push * Mathf.Clamp(target.mass * 2.5f, 0.5f, 12f), ForceMode.Impulse);
-        PlayAt(Thud(), target.position, 0.9f);
+        if (target.GetComponent<KickProp>() == null) PlayAt(Thud(), target.position, 0.9f);     // a can rings by itself
         return true;
     }
 
-    // ------------------------------------------------------------------------------------------ procedural sounds (no asset needed)
-    private static AudioClip MakeClip(string name, float seconds, System.Func<float, float, float> sample)
-    {
-        int rate = 22050;
-        int n = Mathf.Max(1, Mathf.RoundToInt(seconds * rate));
-        float[] data = new float[n];
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)rate;
-            data[i] = Mathf.Clamp(sample(t, t / seconds), -1f, 1f);
-        }
-        AudioClip clip = AudioClip.Create(name, n, 1, rate, false);
-        clip.SetData(data, 0);
-        return clip;
-    }
-
-    private static float Noise() => Random.value * 2f - 1f;
-
-    private static AudioClip Knock()
-    {
-        if (knockClip == null)
-            knockClip = MakeClip("Knock", 1.6f, (t, p) =>
-            {
-                float s = 0f;
-                float[] hits = { 0.05f, 0.42f, 0.8f };
-                foreach (float h in hits)
-                {
-                    float d = t - h;
-                    if (d >= 0f && d < 0.25f)
-                        s += (Mathf.Sin(2f * Mathf.PI * 75f * d) * 0.9f + Noise() * 0.25f) * Mathf.Exp(-d * 28f);
-                }
-                return s;
-            });
-        return knockClip;
-    }
-
-    private static AudioClip Whisper()
-    {
-        if (whisperClip == null)
-        {
-            float lp = 0f;
-            whisperClip = MakeClip("Whisper", 2.4f, (t, p) =>
-            {
-                lp = Mathf.Lerp(lp, Noise(), 0.35f);              // soft hiss
-                float syllables = Mathf.Abs(Mathf.Sin(t * 7.3f) * Mathf.Sin(t * 2.1f + 1f));
-                float env = Mathf.Sin(Mathf.PI * p);
-                return lp * syllables * env * 0.55f;
-            });
-        }
-        return whisperClip;
-    }
-
-    private static AudioClip Creak()
-    {
-        if (creakClip == null)
-            creakClip = MakeClip("Creak", 1.3f, (t, p) =>
-            {
-                float f = Mathf.Lerp(140f, 95f, p) + Mathf.Sin(t * 40f) * 8f;
-                float saw = Mathf.Repeat(t * f, 1f) * 2f - 1f;
-                float env = Mathf.Sin(Mathf.PI * p) * (0.6f + 0.4f * Mathf.Sin(t * 23f));
-                return saw * env * 0.35f;
-            });
-        return creakClip;
-    }
-
-    private static AudioClip Thud()
-    {
-        if (thudClip == null)
-            thudClip = MakeClip("Thud", 0.5f, (t, p) => (Mathf.Sin(2f * Mathf.PI * 55f * t) + Noise() * 0.4f) * Mathf.Exp(-t * 12f) * 0.9f);
-        return thudClip;
-    }
+    // ------------------------------------------------------------------------------------------ the sounds
+    private static AudioClip Any(params string[] names) { return Resources.Load<AudioClip>(names[Random.Range(0, names.Length)]); }
+    private static AudioClip Knock() { return Any("HorrorAudio/TLC_DoorPound_01", "HorrorAudio/TLC_DoorPound_02", "HorrorAudio/TLC_Pound_Inside", "Life/TLC_Life_Pipe_Bang_02"); }
+    private static AudioClip Whisper() { return Any("HorrorAudio/TLC_Scare_Whispers", "HorrorAudio/TLC_Scare_Singing"); }
+    private static AudioClip Creak() { return Any("Life/TLC_Life_Wood_Creak_01", "Life/TLC_Life_Wood_Creak_02", "Life/TLC_Life_Wood_Creak_03", "HorrorAudio/TLC_Scare_DoorCreak", "Life/TLC_Life_Chair_Scrape_01"); }
+    private static AudioClip Thud() { return Any("Life/TLC_Life_Cupboard_Shut_01", "Life/TLC_Life_Tin_Hit_01"); }
 }
 
 /// <summary>FR_08: per-run variation of the corridor lighting (seeded, so it stays the same after a death or a reload).</summary>

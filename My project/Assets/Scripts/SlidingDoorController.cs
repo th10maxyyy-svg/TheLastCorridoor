@@ -56,9 +56,9 @@ public class SlidingDoorController : MonoBehaviour, IInteractable
     public string GetInteractPrompt()
     {
         if (isLocked)
-            return "Door is Locked.";
+            return "Locked";
             
-        return isOpen ? "Press E to Close Door" : "Press E to Open Door";
+        return isOpen ? "Press E to close" : "Press E to open";
     }
 
     public void Interact(PlayerStats playerStats)

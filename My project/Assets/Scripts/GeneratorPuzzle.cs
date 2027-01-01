@@ -79,8 +79,8 @@ public class GeneratorPuzzle : MonoBehaviour, IInteractable
 
     public string GetInteractPrompt()
     {
-        if (isGeneratorOn) return "Generator is running smoothly.";
-        return "Press E to start Generator (Needs " + requiredItem + ")";
+        if (isGeneratorOn) return "The generator is running";
+        return GameProgress.InHand(requiredItem) ? "Press E to start the generator" : "The generator needs a " + GameProgress.Nice(requiredItem);
     }
 
     public void Interact(PlayerStats playerStats)
@@ -94,11 +94,11 @@ public class GeneratorPuzzle : MonoBehaviour, IInteractable
             StartGenerator();
             
             // Show notification
-            InteractionRaycast.Notify(playerStats, "Power Restored!");
+            InteractionRaycast.Notify(playerStats, "The power is back.");
         }
         else
         {
-            InteractionRaycast.Notify(playerStats, "You need a " + requiredItem + " to start this.");
+            InteractionRaycast.Notify(playerStats, "I need a " + GameProgress.Nice(requiredItem) + " to start this.");
         }
     }
 

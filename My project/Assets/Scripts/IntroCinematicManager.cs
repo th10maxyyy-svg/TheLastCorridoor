@@ -2,6 +2,10 @@ using UnityEngine;
 using UnityEngine.UI;
 using System.Collections;
 
+/// <summary>
+/// The opening of a new game: the player comes round in front of a film projector, watches the reels (VideoPlaylist), sees himself
+/// on the screen in the last one (TheatreFilm) and passes out. He wakes up on the floor and the game starts.
+/// </summary>
 public class IntroCinematicManager : MonoBehaviour
 {
     [Header("Player References")]
@@ -12,18 +16,26 @@ public class IntroCinematicManager : MonoBehaviour
 
     [Header("Cinematic Settings")]
     public Image blinkOverlay; // A black UI image that covers the screen
+    public TheatreFilm theatre;
     public float restrictedLookSpeed = 0.5f; // Slower speed
     public float lookSmoothness = 2f; // Sluggish feel
-    public float maxLookAngleH = 30f;
-    public float maxLookAngleV = 15f;
+    public float maxLookAngleH = 20f;
+    public float maxLookAngleV = 12f;
+    [Tooltip("Field of view: at the beginning / when he is caught by the film")]
+    public float wideView = 60f, closeView = 42f;
 
     private bool isCinematicActive = false;
     private float currentRotX = 0f;
     private float currentRotY = 0f;
-    private Quaternion startCamRot;
-    private Vector3 startCamPos;
+    private float normalView = 60f, sway;
     private Coroutine blinkRoutine;
     private bool endRequested = false;
+
+    /// <summary>True from the first moment of the level until he wakes up on the floor (the interface stays away that long).</summary>
+    public static bool Playing { get; private set; }
+
+    void Awake() { Playing = !IntroState.skipIntro; }
+    void OnDestroy() { Playing = false; }
 
     void Start()
     {
@@ -48,8 +60,9 @@ public class IntroCinematicManager : MonoBehaviour
         if (playerController == null) playerController = FindAnyObjectByType<PlayerController>();
         if (playerStats == null && playerController != null) playerStats = playerController.GetComponent<PlayerStats>();
         if (playerCamera == null && playerController != null) playerCamera = playerController.GetComponentInChildren<Camera>();
+        if (theatre == null) theatre = FindAnyObjectByType<TheatreFilm>();
 
-        // Start the cinematic immediately when the scene loads
+        SetAlpha(blinkOverlay, 1f);
         blinkRoutine = StartCoroutine(StartCinematicRoutine());
     }
 
@@ -65,7 +78,7 @@ public class IntroCinematicManager : MonoBehaviour
         IntroState.skipIntro = true;
 
         isCinematicActive = true;
-        
+
         // Disable regular player movement and hide UI
         if (playerController != null)
         {
@@ -76,72 +89,67 @@ public class IntroCinematicManager : MonoBehaviour
 
         if (playerCamera != null)
         {
-            startCamRot = playerCamera.transform.localRotation;
-            startCamPos = playerCamera.transform.localPosition;
+            normalView = playerCamera.fieldOfView;
+            playerCamera.fieldOfView = wideView;
+            if (theatre != null) theatre.SitDown(playerController, playerCamera);
+            playerCamera.transform.rotation = ScreenLook() * Quaternion.Euler(22f, 6f, 14f);      // his head hangs down
         }
 
         // Video already finished (empty playlist / skipped) before we got here - end right away instead of waiting forever
-        if (endRequested)
+        if (endRequested) { StartCoroutine(FaintAndWakeUpRoutine()); yield break; }
+
+        // --- HE COMES ROUND: heavy eyelids, only the noise of the projector ---
+        PlayerFeel.Eyes = 1f;
+        yield return new WaitForSeconds(1.6f);
+        SetAlpha(blinkOverlay, 0f);
+        yield return Lids(1f, 0.62f, 0.9f);
+        yield return Lids(0.62f, 1f, 0.35f);
+        yield return new WaitForSeconds(0.45f);
+        yield return Lids(1f, 0.38f, 0.8f);
+        yield return Lids(0.38f, 1f, 0.22f);
+        yield return new WaitForSeconds(0.2f);
+        if (playerStats != null) playerStats.TriggerHeavyBreathing(14f);
+        PlayerFeel.Sound(ProcAudio.Gasp, 0.7f);
+        yield return Lids(1f, 0f, 1.5f);
+
+        // he watches; from time to time his eyes fall shut
+        while (isCinematicActive)
         {
-            StartCoroutine(FaintAndWakeUpRoutine());
-            yield break;
+            yield return new WaitForSeconds(Random.Range(5f, 8f));
+            if (theatre != null && theatre.LookAside > 0f) continue;      // not while he looks into the clown's face
+            yield return Lids(0f, 1f, 0.09f);
+            yield return Lids(1f, 0f, 0.2f);
         }
-        
-        // --- REALISTIC WAKE UP BLINKING ---
-        SetAlpha(blinkOverlay, 1f); // Completely closed
-        yield return new WaitForSeconds(1.5f);
-
-        // Blink 1: Tries to open, but fails (opens halfway)
-        yield return StartCoroutine(FadeImage(blinkOverlay, 1f, 0.5f, 1.2f));
-        yield return StartCoroutine(FadeImage(blinkOverlay, 0.5f, 1f, 0.3f));
-        yield return new WaitForSeconds(0.3f);
-
-        // Blink 2: Opens a bit more, blurry
-        yield return StartCoroutine(FadeImage(blinkOverlay, 1f, 0.2f, 0.8f));
-        yield return StartCoroutine(FadeImage(blinkOverlay, 0.2f, 1f, 0.2f));
-        yield return new WaitForSeconds(0.1f);
-
-        // Trigger heavy breathing right as they force their eyes open
-        if (playerStats != null) playerStats.TriggerHeavyBreathing(20f);
-
-        // Blink 3: Forces eyes wide open
-        yield return StartCoroutine(FadeImage(blinkOverlay, 1f, 0f, 2f));
-        
-        // Watch the video for a few seconds
-        yield return new WaitForSeconds(3.5f);
-
-        // Random sharp blink while watching
-        yield return StartCoroutine(FadeImage(blinkOverlay, 0f, 1f, 0.1f));
-        yield return StartCoroutine(FadeImage(blinkOverlay, 1f, 0f, 0.2f));
-
-        yield return new WaitForSeconds(4f);
-
-        // Another random sharp blink (struggling to stay awake)
-        yield return StartCoroutine(FadeImage(blinkOverlay, 0f, 1f, 0.15f));
-        yield return StartCoroutine(FadeImage(blinkOverlay, 1f, 0f, 0.3f));
-
-        // Now the player is just watching the videos until they finish... 
     }
 
-    void Update()
+    private Quaternion ScreenLook()
     {
-        if (isCinematicActive && playerCamera != null)
-        {
-            // Restricted look logic
-            float mouseX = Input.GetAxis("Mouse X") * restrictedLookSpeed;
-            float mouseY = Input.GetAxis("Mouse Y") * restrictedLookSpeed;
+        Vector3 to = (theatre != null ? theatre.ScreenCentre : playerCamera.transform.position + playerCamera.transform.forward) - playerCamera.transform.position;
+        return Quaternion.LookRotation(to);
+    }
 
-            currentRotY += mouseX;
-            currentRotX -= mouseY;
+    void LateUpdate()
+    {
+        if (!isCinematicActive || playerCamera == null) return;
 
-            // Clamp angles so they can only look slightly around
-            currentRotY = Mathf.Clamp(currentRotY, -maxLookAngleH, maxLookAngleH);
-            currentRotX = Mathf.Clamp(currentRotX, -maxLookAngleV, maxLookAngleV);
+        // he can turn his head only a little
+        // (in the last reel he may look round: is somebody behind me?)
+        float free = theatre != null ? theatre.FreeLook : 0f, wide = Mathf.Lerp(maxLookAngleH, 105f, free), high = Mathf.Lerp(maxLookAngleV, 28f, free);
+        currentRotY = Mathf.Clamp(currentRotY + Pad.Axis("Mouse X") * restrictedLookSpeed * (1f + free), -wide, wide);
+        currentRotX = Mathf.Clamp(currentRotX - Pad.Axis("Mouse Y") * restrictedLookSpeed, -high, high);
 
-            // Apply sluggish (lerped) rotation
-            Quaternion targetRot = startCamRot * Quaternion.Euler(currentRotX, currentRotY, 0);
-            playerCamera.transform.localRotation = Quaternion.Slerp(playerCamera.transform.localRotation, targetRot, Time.deltaTime * lookSmoothness);
-        }
+        float aside = theatre != null ? theatre.LookAside : 0f;
+        sway += Time.deltaTime;
+        Quaternion tired = Quaternion.Euler(Mathf.Sin(sway * 0.7f) * 1.1f, Mathf.Sin(sway * 0.43f) * 0.9f, Mathf.Sin(sway * 0.55f) * 1.4f);
+        Quaternion want = ScreenLook() * Quaternion.Euler(currentRotX * (1f - aside), currentRotY * (1f - aside), 0f) * tired;
+        if (aside > 0f) want = Quaternion.Slerp(want, Quaternion.LookRotation(theatre.AsidePoint - playerCamera.transform.position), aside);
+        playerCamera.transform.rotation = Quaternion.Slerp(playerCamera.transform.rotation, want, 1f - Mathf.Exp(-Mathf.Lerp(lookSmoothness, 9f, aside) * Time.deltaTime));
+
+        // the film draws him in; the face next to him pushes him back
+        float view = Mathf.Lerp(Mathf.Lerp(wideView, closeView, Mathf.SmoothStep(0f, 1f, sway / 24f)), 50f, aside);
+        // the last reel fills his sight as long as he looks at it
+        if (theatre != null && theatre.Pull > 0f) view = Mathf.Lerp(view, 21f, theatre.Pull * (1f - aside) * Mathf.InverseLerp(34f, 12f, Mathf.Abs(currentRotY)));
+        playerCamera.fieldOfView = Mathf.Lerp(playerCamera.fieldOfView, view, 1f - Mathf.Exp(-3f * Time.deltaTime));
     }
 
     // Call this from the VideoPlaylist's OnPlaylistFinished event!
@@ -149,86 +157,74 @@ public class IntroCinematicManager : MonoBehaviour
     {
         if (endRequested) return;
         endRequested = true;
-
-        if (isCinematicActive)
-        {
-            // Stop the blinking routine so two coroutines don't fight over the black overlay
-            if (blinkRoutine != null) StopCoroutine(blinkRoutine);
-            StartCoroutine(FaintAndWakeUpRoutine());
-        }
+        if (isCinematicActive) StartCoroutine(FaintAndWakeUpRoutine());
     }
 
     IEnumerator FaintAndWakeUpRoutine()
     {
+        VideoPlaylist list = FindAnyObjectByType<VideoPlaylist>();
+        bool skipped = list != null && list.Skipped;
+
+        // 1. the last reel: himself, from behind (holding SPACE ends it, like the other films)
+        if (theatre != null && !skipped)
+        {
+            yield return theatre.LastReel(() => skipped || (skipped = FilmSkip.Ask()));
+        }
+        if (blinkRoutine != null) StopCoroutine(blinkRoutine);
         isCinematicActive = false; // Stop the sluggish mouse look
 
-        // 1. FALL TO THE GROUND ANIMATION (Girnay wali animation)
+        // 2. the lamp bursts, he falls
+        PlayerFeel.Sound(ProcAudio.Zap, 0.45f);
+        if (theatre != null) theatre.StartCoroutine(theatre.LampOut());
+        if (theatre != null && !skipped) yield return theatre.OnceMore();
         if (playerCamera != null)
         {
-            float fallDuration = 1.5f;
-            float elapsed = 0f;
-            Vector3 currentPos = playerCamera.transform.localPosition;
-            Quaternion currentRot = playerCamera.transform.localRotation;
-
-            Vector3 targetFallPos = new Vector3(0f, 0.2f, 0f); // Ground level
-            Quaternion targetFallRot = Quaternion.Euler(0f, 0f, 75f); // Tilted head
-
-            while (elapsed < fallDuration)
+            Vector3 p0 = playerCamera.transform.localPosition; Quaternion r0 = playerCamera.transform.localRotation;
+            for (float t = 0f; t < 0.75f; t += Time.deltaTime)
             {
-                elapsed += Time.deltaTime;
-                float t = Mathf.SmoothStep(0, 1, elapsed / fallDuration);
-                playerCamera.transform.localPosition = Vector3.Lerp(currentPos, targetFallPos, t);
-                playerCamera.transform.localRotation = Quaternion.Slerp(currentRot, targetFallRot, t);
+                float k = t / 0.75f; k *= k;
+                playerCamera.transform.localPosition = Vector3.Lerp(p0, new Vector3(0.1f, -0.7f, 0.2f), k);
+                playerCamera.transform.localRotation = Quaternion.Slerp(r0, Quaternion.Euler(12f, 0f, 78f), k);
+                PlayerFeel.Eyes = Mathf.Clamp01(k * 1.6f);
                 yield return null;
             }
         }
+        PlayerFeel.Eyes = 1f;
+        SetAlpha(blinkOverlay, 1f);
+        PlayerFeel.Sound(ProcAudio.Thud, 0.8f);
 
-        // 2. Faint (Eyes close slowly to black)
-        yield return StartCoroutine(FadeImage(blinkOverlay, 0f, 1f, 2f));
-        
-        // Wait while unconscious in the dark
-        yield return new WaitForSeconds(2f);
-        
-        // Reset camera perfectly so WakeUpSequence can take over cleanly
-        if (playerCamera != null)
+        // 3. black. He counts, his steps go away
+        yield return new WaitForSeconds(skipped ? 0.8f : 1.5f);
+        if (theatre != null)
         {
-            playerCamera.transform.localRotation = startCamRot; 
+            if (!skipped) yield return theatre.CountInTheDark(7.2f);
+            theatre.Finish();
         }
 
-        // Now trigger the original Get-Up-From-Floor cinematic!
+        // 4. he wakes up on the floor and the game begins
+        if (playerCamera != null) { playerCamera.fieldOfView = normalView; playerCamera.transform.localRotation = Quaternion.identity; }
+        Playing = false;
         if (uiCanvas != null) uiCanvas.SetActive(true); // Re-enable health/stamina bars
-
         if (playerController != null)
         {
             playerController.enabled = true; // Make sure script is on
             playerController.isCinematicPlaying = false; // Release the strict lock
-            playerController.TriggerWakeUpSequence(); // Start the floor get-up
+            playerController.TriggerRespawnWakeUp(); // the same careful get-up as after a death
         }
+        SetAlpha(blinkOverlay, 0f);      // from here his eyelids do it
 
-        // Hide our blink overlay completely since the PlayerController's fadeImage takes over
-        SetAlpha(blinkOverlay, 0f);
-        
         // Destroy this manager, its job is done
         Destroy(gameObject);
     }
 
-    // Helper coroutine to fade UI images
-    IEnumerator FadeImage(Image img, float startAlpha, float endAlpha, float duration)
+    private static IEnumerator Lids(float from, float to, float seconds)
     {
-        if (img == null) yield break;
-
-        float elapsed = 0f;
-        Color c = img.color;
-        
-        while (elapsed < duration)
+        for (float t = 0f; t < seconds; t += Time.deltaTime)
         {
-            elapsed += Time.deltaTime;
-            c.a = Mathf.Lerp(startAlpha, endAlpha, elapsed / duration);
-            img.color = c;
+            PlayerFeel.Eyes = Mathf.Lerp(from, to, Mathf.SmoothStep(0f, 1f, t / seconds));
             yield return null;
         }
-        c.a = endAlpha;
-        img.color = c;
+        PlayerFeel.Eyes = to;
     }
 
     void SetAlpha(Image img, float alpha)

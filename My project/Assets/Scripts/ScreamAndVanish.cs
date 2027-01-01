@@ -121,7 +121,7 @@ public class ScreamAndVanish : MonoBehaviour, IInteractable
 
     public string GetInteractPrompt()
     {
-        return interacted ? "" : "Press E to Touch";
+        return interacted ? "" : "Press E to touch";
     }
 
     public void Interact(PlayerStats playerStats)

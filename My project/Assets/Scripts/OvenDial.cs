@@ -14,6 +14,7 @@ public class OvenDial : MonoBehaviour, IInteractable
     public AudioClip clickSound;
 
     public OvenPuzzleManager puzzleManager;
+    [Tooltip("The iron oven this dial belongs to (needle, fire, sounds)")] public IronOven oven;
 
     private bool isLocked = false;
 
@@ -27,8 +28,8 @@ public class OvenDial : MonoBehaviour, IInteractable
 
     public string GetInteractPrompt()
     {
-        if (isLocked) return "Oven is jammed.";
-        return "Press E to Turn Dial (Current: " + GetCurrentTemp() + "°)";
+        if (isLocked) return "The dial does not move any more";
+        return "Press E to turn the dial   " + GetCurrentTemp() + "°";
     }
 
     public void Interact(PlayerStats playerStats)
@@ -43,7 +44,7 @@ public class OvenDial : MonoBehaviour, IInteractable
 
         UpdateDialVisual();
 
-        if (clickSound != null) audioSource.PlayOneShot(clickSound);
+        if (clickSound != null) audioSource.PlayOneShot(clickSound, 0.6f);
 
         if (puzzleManager != null)
         {
@@ -61,8 +62,10 @@ public class OvenDial : MonoBehaviour, IInteractable
         isLocked = true;
     }
 
+    private bool shown;
     private void UpdateDialVisual()
     {
+        if (oven != null) { oven.Set(currentIndex, availableTemperatures.Length, GetCurrentTemp(), !shown); shown = true; }
         if (dialTransform != null)
         {
             // Simple rotation logic (dividing 360 degrees by number of options)

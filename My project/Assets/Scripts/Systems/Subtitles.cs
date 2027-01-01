@@ -10,7 +10,29 @@ using UnityEngine;
 /// </summary>
 public static class Subtitles
 {
-    public static string Current { get; private set; } = "";
+    /// <summary>The words on the screen now. A long line can be cut into parts that appear when they are spoken:
+    ///     ClipName | First part {2.2} second part {5.5} third part      ({2.2} = from second 2.2 of the clip)</summary>
+    public static string Current
+    {
+        get
+        {
+            if (full.IndexOf('{') < 0) return full;
+            float t = Time.unscaledTime - StartedAt;
+            string part = "";
+            int i = 0; float from = 0f;
+            while (true)
+            {
+                if (t < from) return part;
+                int a = full.IndexOf('{', i);
+                if (a < 0) return full.Substring(i).Trim();
+                part = full.Substring(i, a - i).Trim();
+                int b = full.IndexOf('}', a);
+                if (b < 0 || !float.TryParse(full.Substring(a + 1, b - a - 1), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out from)) return part;
+                i = b + 1;
+            }
+        }
+    }
+    private static string full = "";
     public static float Until { get; private set; }
     public static float StartedAt { get; private set; }
 
@@ -18,26 +40,31 @@ public static class Subtitles
     private static readonly HashSet<string> reported = new HashSet<string>();
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    private static void ResetStatics() { Current = ""; Until = 0f; lines = null; reported.Clear(); }
+    private static void ResetStatics() { full = ""; Until = 0f; mode = -1; lines = null; reported.Clear(); }
 
     public static void Show(string text, float seconds)
     {
         if (string.IsNullOrEmpty(text)) return;
-        Current = text;
+        full = text;
         StartedAt = Time.unscaledTime;
         Until = Time.unscaledTime + Mathf.Max(1.2f, seconds);
     }
 
     public static void Clear() { Until = 0f; }
 
+    /// <summary>OPTIONS: 0 = off, 1 = on, 2 = large letters.</summary>
+    public static int Mode { get { if (mode < 0) mode = Mathf.Clamp(PlayerPrefs.GetInt("TLC_Subtitles", 1), 0, 2); return mode; } set { mode = (value + 3) % 3; PlayerPrefs.SetInt("TLC_Subtitles", mode); } }
+    public static string ModeText => Mode == 0 ? "OFF" : Mode == 1 ? "ON" : "LARGE";
+    private static int mode = -1;
+
     /// <summary>Shows the subtitle that belongs to this voice clip (if there is one).</summary>
     public static void ForClip(AudioClip clip)
     {
-        if (clip == null) return;
+        if (clip == null || Mode == 0) return;
         Load();
         if (lines.TryGetValue(clip.name.Trim().ToLowerInvariant(), out KeyValuePair<string, float> l))
         {
-            Show(l.Key, l.Value > 0f ? l.Value : Mathf.Clamp(clip.length, 1.5f, 7f));
+            Show(l.Key, l.Value > 0f ? l.Value : Mathf.Clamp(clip.length, 1.5f, 11f));
             return;
         }
 #if UNITY_EDITOR

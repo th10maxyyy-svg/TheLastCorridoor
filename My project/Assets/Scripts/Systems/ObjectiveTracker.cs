@@ -57,12 +57,17 @@ public class ObjectiveTracker : MonoBehaviour
     void Awake() { Instance = this; }
     void OnDestroy() { if (Instance == this) Instance = null; }
 
+    /// <summary>The step that was finished last (the card at the top right shows it for a moment, then the next one).</summary>
+    /// <summary>For a moment the corner of the screen shows something else (BigScares: Message).</summary>
+    public static string FalseText;
+    public static string JustDone;
+    public static float JustDoneAt;
+
     void Start()
     {
+        JustDone = null;
         BuildChain();
         RefreshStates(false);
-        Objective cur = Current();
-        if (cur != null) GameUI.Toast("OBJECTIVE", TitleWithProgress(cur));   // tell the player right away what to do
         lastAnnouncedIndex = currentIndex;
     }
 
@@ -73,6 +78,8 @@ public class ObjectiveTracker : MonoBehaviour
     private readonly Dictionary<string, List<GameObject>> keyObjects = new Dictionary<string, List<GameObject>>();
     private readonly Dictionary<string, List<string>> keyIds = new Dictionary<string, List<string>>();
 
+    private readonly Dictionary<string, DoorController> keyDoors = new Dictionary<string, DoorController>();
+
     private bool KeyExists(string keyName) => keyObjects.ContainsKey(keyName.ToLower());
 
     /// <summary>True once a key/item with this name has ever been picked up (or is in the hand right now).</summary>
@@ -80,6 +87,9 @@ public class ObjectiveTracker : MonoBehaviour
     {
         string k = keyName.ToLower();
         SaveManager sm = SaveManager.instance;
+        // BUG FIX: a key that was found AND used before its step came up does not exist any more - the step stayed open for ever
+        if (sm != null && sm.HasFlag(KeyItem.TookFlag(k))) return true;
+        if (keyDoors.TryGetValue(k, out DoorController door) && door != null && !door.IsLocked && !door.IsTestUnlocked) return true;
         if (sm != null)
         {
             if (!keyIds.TryGetValue(k, out List<string> ids))
@@ -100,7 +110,8 @@ public class ObjectiveTracker : MonoBehaviour
     {
         foreach (DoorController d in FindObjectsByType<DoorController>(FindObjectsInactive.Include))
         {
-            if (!d.IsLocked && !d.IsTestUnlocked) continue;   // a door opened by the testing switch is still 'locked' for the story
+            // BUG FIX: in a loaded game the door is open already - its objective was missing and the count went from 13/25 to 12/24
+            if (!d.IsLocked && !d.IsTestUnlocked && !d.LockedInStory) continue;   // a door opened by the testing switch is still 'locked' for the story
             if (key != null && (d.RequiredKey == null || d.RequiredKey.ToLower() != key.ToLower())) continue;
             for (Transform t = d.transform; t != null; t = t.parent)
                 if (t.name == room) return d;
@@ -145,6 +156,9 @@ public class ObjectiveTracker : MonoBehaviour
             list.Add(k.gameObject);
         }
         if (inventory == null) inventory = FindAnyObjectByType<Inventory>();
+        keyDoors.Clear();
+        foreach (DoorController d in FindObjectsByType<DoorController>(inc))
+            if (!string.IsNullOrEmpty(d.RequiredKey) && d.RequiredKey != "safe code") keyDoors[d.RequiredKey.ToLower()] = d;
 
         // ---------------------------------------------------------------- 1. the start: the Guard Room
         DoorController guardDoor = null;
@@ -153,7 +167,7 @@ public class ObjectiveTracker : MonoBehaviour
         if (guardDoor != null)
         {
             DoorController gd = guardDoor; string gid = gd.DoorID; string gkey = gd.RequiredKey;
-            Objective o = Add("GuardKey", "Find the Guard Room key to unlock it", () => DoorOpened(gd, gid));
+            Objective o = Add("GuardKey", "Find the key to the Guard Room", () => DoorOpened(gd, gid));
             o.progressText = () => KeyTaken(gkey) ? "- key found, open the Guard Room" : "";
         }
 
@@ -192,7 +206,7 @@ public class ObjectiveTracker : MonoBehaviour
             Add("Basement_Leave", B + "the way is open - get back upstairs!", () =>
             {
                 if (player == null) return false;
-                return player.position.y > -6f;   // the basement floor is ~17 m below the ground floor
+                return player.position.y > 0.4f;   // up the stairs (the basement floor is 4 m below the ground floor)
             });
         }
 
@@ -298,7 +312,8 @@ public class ObjectiveTracker : MonoBehaviour
 
         // silent trackers for the achievements (Codebreaker, Let There Be Light)
         keypadFlags.Clear();
-        foreach (KeypadController k in FindObjectsByType<KeypadController>(inc)) keypadFlags.Add("Keypad_" + IdOf(k.transform));
+        foreach (KeypadController k in FindObjectsByType<KeypadController>(inc))
+            if (k.GetComponent<Collider>() != null || k.GetComponentInParent<MainGateLock>(true) != null) keypadFlags.Add("Keypad_" + IdOf(k.transform));   // (the Head Office safe has a second one that nobody can touch)
         hasHeadlamp = FindObjectsByType<HeadlampPickup>(inc).Length > 0;
 
         LastKnownTotal = objectives.Count;
@@ -337,7 +352,7 @@ public class ObjectiveTracker : MonoBehaviour
             if (!solved) break;                       // this is the step the player has to do now
             o.done = true;
             sm.RecordEvent(DonePrefix + o.id, false); // false = adaptive AI (DDA) timing stays exactly as before
-            if (notify) GameUI.Toast("OBJECTIVE COMPLETE", o.title);
+            if (notify) { JustDone = o.title; JustDoneAt = Time.unscaledTime; }   // the card at the top says it (RefreshObjective)
         }
 
         // the active step = the first one that is not done yet; everything up to it is "discovered" (journal)
@@ -354,7 +369,7 @@ public class ObjectiveTracker : MonoBehaviour
         {
             lastAnnouncedIndex = currentIndex;
             Objective cur = Current();
-            if (cur != null) GameUI.Toast("NEW OBJECTIVE", cur.title);
+            if (cur != null && JustDone == null) UISound.Notify();
         }
 
         // achievements that are not steps of the chain

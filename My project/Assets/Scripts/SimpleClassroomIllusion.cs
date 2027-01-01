@@ -89,7 +89,7 @@ public class SimpleClassroomIllusion : MonoBehaviour, IInteractable
     public string GetInteractPrompt()
     {
         if (hasTriggered || Done) return "";
-        return "Press E to Turn On Radio";
+        return "Press E to turn on the radio";
     }
 
     public void Interact(PlayerStats playerStats)

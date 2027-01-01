@@ -117,14 +117,14 @@ public static class MainGateSetup
         // 5. eight notes, one digit each
         string[,] notes =
         {
-            { "Asylum Variant/1stFloor/DayRoom", "TableSchool", "They make us watch the films again and again. Someone scratched into the desk:\n\n[ GATE CODE - digit 1 of 8:  " + GateCode[0] + " ]" },
-            { "Asylum Variant/1stFloor/Gatehouse", "TableOffice", "Night guard log: the Director changed the gate code again. I only remember the start.\n\n[ GATE CODE - digit 2 of 8:  " + GateCode[1] + " ]" },
-            { "Asylum Variant/1stFloor/Stock", "Box_V1", "Written on the box in red crayon, the same number over and over.\n\n[ GATE CODE - digit 3 of 8:  " + GateCode[2] + " ]" },
-            { "Asylum Variant/1stFloor/VisitRoom", "TableWhiteKitchen", "Visiting hours are over. Nobody visits any more. Mother, if you read this, the gate wants:\n\n[ GATE CODE - digit 4 of 8:  " + GateCode[3] + " ]" },
-            { "Asylum Variant/2ndFloor/ExamRoom", "TableOffice", "Patient 41 screamed numbers during the X-ray. The doctor wrote one down.\n\n[ GATE CODE - digit 5 of 8:  " + GateCode[4] + " ]" },
-            { "Asylum Variant/2ndFloor/Office", "TableOffice", "Memo from the Director: nobody leaves without the full code. Not even you.\n\n[ GATE CODE - digit 6 of 8:  " + GateCode[5] + " ]" },
-            { "Asylum Variant/2ndFloor/Classroom", "TableOffice", "Today's lesson: counting. The children counted until they stopped breathing.\n\n[ GATE CODE - digit 7 of 8:  " + GateCode[6] + " ]" },
-            { "Asylum Variant/Basement/HallUnderground", "TableOffice", "The last number. He laughs every time someone gets this far.\n\n[ GATE CODE - digit 8 of 8:  " + GateCode[7] + " ]" },
+            { "Asylum Variant/1stFloor/DayRoom", "TableSchool", "They make us watch the films again and again. The clown sits in the last row. He always laughs before the joke comes. Somebody scratched into the desk:\n\n[ GATE CODE - digit 1 of 8:  " + GateCode[0] + " ]" },
+            { "Asylum Variant/1stFloor/Gatehouse", "TableOffice", "Night guard's log. A clown came today to cheer up the children's ward. The Director signed him in himself. I never signed him out.\nThe gate code was changed again. I only know one number of it.\n\n[ GATE CODE - digit 2 of 8:  " + GateCode[1] + " ]" },
+            { "Asylum Variant/1stFloor/Stock", "Box_V1", "Property of Patient 41: one tail coat, one bow tie, white paint, red paint. He asked for it back every day. On the box, in red crayon, the same number over and over:\n\n[ GATE CODE - digit 3 of 8:  " + GateCode[2] + " ]" },
+            { "Asylum Variant/1stFloor/VisitRoom", "TableWhiteKitchen", "Visiting hours are over. Nobody visits any more. Mother, the funny man is not funny now. He asked me how long I can be quiet. If you read this, the gate wants:\n\n[ GATE CODE - digit 4 of 8:  " + GateCode[3] + " ]" },
+            { "Asylum Variant/2ndFloor/ExamRoom", "TableOffice", "Patient 41, nineteenth treatment. No pain. No sleep. No fear. He only laughs, and when he stops laughing, he counts. The doctor wrote one number down:\n\n[ GATE CODE - digit 5 of 8:  " + GateCode[4] + " ]" },
+            { "Asylum Variant/2ndFloor/Office", "TableOffice", "Memo from the Director: the treatment works. We took away his fear, and nothing came to fill the hole. Keep the gate shut. Nobody leaves without the full code. Not even you.\n\n[ GATE CODE - digit 6 of 8:  " + GateCode[5] + " ]" },
+            { "Asylum Variant/2ndFloor/Classroom", "TableOffice", "Today's lesson: counting. Our new teacher has a painted face. The children counted for him until they stopped breathing.\n\n[ GATE CODE - digit 7 of 8:  " + GateCode[6] + " ]" },
+            { "Asylum Variant/Basement/HallUnderground", "TableOffice", "We made him. And I opened his door, because he asked so politely. He laughs every time someone gets this far. This is the last number:\n\n[ GATE CODE - digit 8 of 8:  " + GateCode[7] + " ]" },
         };
         int notesMade = 0;
         for (int i = 0; i < notes.GetLength(0); i++)

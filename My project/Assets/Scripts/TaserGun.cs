@@ -15,8 +15,47 @@ public class TaserGun : MonoBehaviour, IInteractable
     [SerializeField] private AudioClip emptyClickSound;
     [SerializeField] private ParticleSystem sparkVFX; // Optional
 
+    [Header("Model (children of the taser)")]
+    [Tooltip("The two arcs that jump to the target")]
+    [SerializeField] private LineRenderer[] arcs;
+    [SerializeField] private Light flash;
+    [Tooltip("Where the current comes out")]
+    [SerializeField] private Transform muzzle;
+    [Tooltip("The cartridge at the front: gone while the player changes it")]
+    [SerializeField] private Renderer cartridge;
+    [Tooltip("Small lamps on the back, one per shot")]
+    [SerializeField] private Renderer[] chargeLamps;
+    [SerializeField] private Material lampOn, lampOff;
+    [SerializeField] private AudioClip reloadSound;
+
+    /// <summary>Shots left: one in the taser when it is found, one more for every cartridge.</summary>
+    public static int Shots
+    {
+        get
+        {
+            SaveManager m = SaveManager.instance;
+            if (m == null) return Mathf.Max(0, 1 + looseGot - looseFired);
+            return Mathf.Max(0, 1 + Count(m, "Taser_Got_") - Count(m, "Taser_Shot_"));
+        }
+    }
+    private const int Most = 12;
+    private static int looseGot, looseFired;
+    private static int Count(SaveManager m, string flag) { int n = 0; while (n < Most && m.HasFlag(flag + (n + 1))) n++; return n; }
+    private static void Add(string flag, ref int loose)
+    {
+        loose++;
+        SaveManager m = SaveManager.instance;
+        if (m != null) m.SetFlag(flag + (Count(m, flag) + 1));
+    }
+    /// <summary>A cartridge was found.</summary>
+    public static void AddCartridge()
+    {
+        Add("Taser_Got_", ref looseGot);
+        if (Equipped != null) Equipped.ShowCharge();
+    }
+
     private bool isEquipped = false;
-    private bool hasFired = false;
+    private float busyUntil, kick, dip;
     private AudioSource audioSource;
     private Rigidbody rb;
     private Collider col;
@@ -35,15 +74,17 @@ public class TaserGun : MonoBehaviour, IInteractable
         saveId = "Taser_" + SaveManager.GetSceneObjectId(transform);
         if (SaveManager.instance != null)
         {
-            hasFired = SaveManager.instance.HasFlag(saveId + "_Fired");
             if (SaveManager.instance.HasFlag(saveId + "_Equipped")) EquipTaser(true);
         }
+        if (arcs != null) foreach (LineRenderer l in arcs) if (l != null) l.enabled = false;
+        if (flash != null) flash.enabled = false;
+        ShowCharge();
     }
 
     public string GetInteractPrompt()
     {
         if (!isEquipped)
-            return "Press E to pick up Taser (1 Shot Only)";
+            return "Press E to take the taser   (" + (Shots == 1 ? "1 shot" : Shots + " shots") + ")";
         return "";
     }
 
@@ -52,6 +93,7 @@ public class TaserGun : MonoBehaviour, IInteractable
         if (isEquipped) return; // Already picked up
 
         EquipTaser(false);
+        InteractionRaycast.Notify(playerStats, "LEFT CLICK: fire the taser.  Look for cartridges: every one is another shot.", 5f);
     }
 
     private void EquipTaser(bool silent)
@@ -76,6 +118,7 @@ public class TaserGun : MonoBehaviour, IInteractable
         transform.localPosition = HoldPoint;
         transform.localRotation = HeldRotation();
         renderers = GetComponentsInChildren<Renderer>(true);
+        ShowCharge();
         Equipped = this;
 
         if (!silent && pickupSound != null) audioSource.PlayOneShot(pickupSound);
@@ -88,7 +131,7 @@ public class TaserGun : MonoBehaviour, IInteractable
     // item (key, fuse...) the taser is put away and can not fire.
     [Tooltip("Tick/untick if the taser is held upside down")]
     [SerializeField] private bool flipGripUp = true;
-    private static readonly Vector3 HoldPoint = new Vector3(0.2f, -0.24f, 0.46f);
+    private static readonly Vector3 HoldPoint = new Vector3(0.165f, -0.125f, 0.42f);
     private Renderer[] renderers;
     private bool holstered;
     private HandGrip grip;
@@ -101,7 +144,7 @@ public class TaserGun : MonoBehaviour, IInteractable
     /// <summary>The taser the player is holding right now (null if none).</summary>
     public static TaserGun Equipped { get; private set; }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    private static void ResetEquipped() { Equipped = null; }
+    private static void ResetEquipped() { Equipped = null; looseGot = looseFired = 0; }
 
     /// <summary>G: the taser is put down on the floor in front of the player (it can be picked up again).</summary>
     public void Drop()
@@ -112,8 +155,9 @@ public class TaserGun : MonoBehaviour, IInteractable
         if (ik != null && ik.owner == this) { ik.weight = 0f; ik.useHandPose = false; ik.owner = null; }
         if (grip != null) grip.ExternalGrip = false;
         ikBlend = 0f;
-        if (renderers != null) foreach (Renderer r in renderers) if (r != null) r.enabled = true;
         holstered = false;
+        if (renderers != null) foreach (Renderer r in renderers) if (r != null && !(r is LineRenderer) && !(r is ParticleSystemRenderer)) r.enabled = true;
+        ShowCharge();
 
         Camera cam = Camera.main;
         Vector3 from = cam != null ? cam.transform.position : transform.position;
@@ -140,6 +184,7 @@ public class TaserGun : MonoBehaviour, IInteractable
         Bounds b = new Bounds(transform.position, Vector3.zero); bool any = false;
         foreach (Renderer r in GetComponentsInChildren<Renderer>())
         {
+            if (r is LineRenderer || r is ParticleSystemRenderer) continue;
             if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
         }
         return b;
@@ -154,7 +199,8 @@ public class TaserGun : MonoBehaviour, IInteractable
         if (busy != holstered)
         {
             holstered = busy;
-            if (renderers != null) foreach (Renderer r in renderers) if (r != null) r.enabled = !busy;
+            if (renderers != null) foreach (Renderer r in renderers) if (r != null && !(r is LineRenderer) && !(r is ParticleSystemRenderer)) r.enabled = !busy;
+            ShowCharge();
         }
         bool canHold = !busy && grip != null && grip.Ready && !owner.isCinematicPlaying && !owner.isHidden;
         if (ik == null && grip != null && grip.Ready) ik = ArmIK.For(owner.gameObject, grip.Hand);
@@ -174,6 +220,12 @@ public class TaserGun : MonoBehaviour, IInteractable
         // the grip: rear-bottom part of the taser, in camera space
         Transform cam = transform.parent;
         if (cam == null) return;
+        // held like a real one: it follows the camera softly, kicks up when it fires, sinks while the cartridge is changed
+        kick = Mathf.Lerp(kick, 0f, 1f - Mathf.Exp(-9f * Time.deltaTime));
+        dip = Mathf.Lerp(dip, Time.time < busyUntil ? 1f : 0f, 1f - Mathf.Exp(-10f * Time.deltaTime));
+        Vector3 soft = HeldItemView.Instance != null ? HeldItemView.Instance.Sway : Vector3.zero;
+        transform.localPosition = HoldPoint + soft + new Vector3(0f, kick * 0.02f - dip * 0.07f, -kick * 0.05f);
+        transform.localRotation = Quaternion.Euler(-kick * 14f + dip * 22f, 0f, dip * 14f) * HeldRotation();
         Bounds lb = LocalBounds(cam);
         Vector3 gripCam = new Vector3(lb.center.x, lb.min.y + lb.size.y * 0.3f, lb.min.z + lb.size.z * 0.28f);
         Vector3 fwd = cam.forward, up = cam.up, right = cam.right;
@@ -181,6 +233,8 @@ public class TaserGun : MonoBehaviour, IInteractable
         Quaternion want = Quaternion.LookRotation(fwd, up) * Quaternion.Inverse(Quaternion.LookRotation(palmAlong, palmAcross));
         Vector3 palmTarget = cam.TransformPoint(gripCam) + right * (lb.size.x * 0.5f + 0.012f);
         ik.useHandPose = true;
+        ik.useShoulder = true;
+        ik.shoulder = HeldItemView.Shoulder(cam);
         ik.handRotation = want;
         ik.handPosition = palmTarget - want * Vector3.Scale(palmC, grip.Hand.lossyScale);
         ik.tremble = 0.0008f;
@@ -193,14 +247,15 @@ public class TaserGun : MonoBehaviour, IInteractable
     /// <summary>Barrel straight ahead, grip down - worked out from the model (ItemTip), else the old Inspector angles.</summary>
     private Quaternion HeldRotation()
     {
-        if (ItemTip.TryGetLocal(gameObject, out Vector3 muzzle))
+        if (this.muzzle != null) return Quaternion.Euler(3f, -4f, 0f);   // the taser model: z = barrel, y = up
+        if (ItemTip.TryGetLocal(gameObject, out Vector3 tip))
         {
             // the measured 'up' of this revolver points through the grip (tested in game: it came out grip-up) -> flip it
             Vector3 up = ItemTip.TryGetUp(gameObject, out Vector3 u) ? (flipGripUp ? -u : u) : Vector3.zero;
-            if (up == Vector3.zero || Mathf.Abs(Vector3.Dot(up, muzzle)) > 0.5f)
-                up = Mathf.Abs(muzzle.y) < 0.5f ? Vector3.up : Vector3.forward;
+            if (up == Vector3.zero || Mathf.Abs(Vector3.Dot(up, tip)) > 0.5f)
+                up = Mathf.Abs(tip.y) < 0.5f ? Vector3.up : Vector3.forward;
             // camera space: forward = (0,0,1), up = (0,1,0); a slight cant inwards and down, like a real grip
-            return Quaternion.Euler(4f, -3f, 0f) * Quaternion.Inverse(Quaternion.LookRotation(muzzle, up));
+            return Quaternion.Euler(4f, -3f, 0f) * Quaternion.Inverse(Quaternion.LookRotation(tip, up));
         }
         return Quaternion.Euler(equippedRotation);
     }
@@ -211,6 +266,7 @@ public class TaserGun : MonoBehaviour, IInteractable
         if (renderers == null) renderers = GetComponentsInChildren<Renderer>(true);
         foreach (Renderer r in renderers)
         {
+            if (r is LineRenderer || r is ParticleSystemRenderer) continue;
             MeshFilter mf = r != null ? r.GetComponent<MeshFilter>() : null;
             if (mf == null || mf.sharedMesh == null) continue;
             Bounds mb = mf.sharedMesh.bounds;
@@ -226,7 +282,7 @@ public class TaserGun : MonoBehaviour, IInteractable
     void Update()
     {
         // Only allow shooting if equipped, and NOT while a UI (keypad) has the mouse, or during cinematics/death
-        if (isEquipped && Input.GetMouseButtonDown(0) && CanFire())
+        if (isEquipped && Pad.Fire && CanFire())
         {
             ShootTaser();
         }
@@ -242,41 +298,113 @@ public class TaserGun : MonoBehaviour, IInteractable
 
     private void ShootTaser()
     {
-        if (hasFired)
+        if (Time.time < busyUntil) return;
+        if (Shots <= 0)
         {
-            // Already fired, play empty click sound
-            if (emptyClickSound != null) audioSource.PlayOneShot(emptyClickSound);
+            if (emptyClickSound != null) audioSource.PlayOneShot(emptyClickSound, 0.6f);
+            InteractionRaycast.Notify(owner, "The taser is empty. Find a cartridge.", 2f);
             return;
         }
-
-        hasFired = true; // Use up the 1 shot!
-        if (SaveManager.instance != null) SaveManager.instance.SetFlag(saveId + "_Fired");
+        Add("Taser_Shot_", ref looseFired);
         GameProgress.TaserFired(); // ENDINGS: fighting back is remembered (the "Ghost" ending needs a run without the taser)
 
         if (zapSound != null) audioSource.PlayOneShot(zapSound);
         if (sparkVFX != null) sparkVFX.Play();
+        kick = 1f;
+        PlayerFeel.Shake(0.35f);
 
-        // Shoot raycast from center of screen
-        Camera mainCam = Camera.main;
-        if (mainCam != null)
+        Transform cam = Camera.main != null ? Camera.main.transform : transform;
+        EnemyAI enemy = FindTarget(cam, out Vector3 end);
+        if (enemy != null) enemy.TakeStun(stunDuration);
+        StartCoroutine(Discharge(enemy, end));
+    }
+
+    /// <summary>
+    /// What the shot hits: the first solid thing in the middle of the screen. The two darts fly apart, so passing him by a
+    /// hand's width is still a hit - but never through a wall. Triggers and the player himself are ignored
+    /// (an invisible trigger zone used to swallow the only shot).
+    /// </summary>
+    private EnemyAI FindTarget(Transform cam, out Vector3 end)
+    {
+        Ray ray = new Ray(cam.position, cam.forward);
+        float reach = range;
+        EnemyAI found = null;
+        foreach (RaycastHit h in Physics.RaycastAll(ray, range, ~0, QueryTriggerInteraction.Ignore))
         {
-            Ray ray = new Ray(mainCam.transform.position, mainCam.transform.forward);
-            RaycastHit hit;
-
-            if (Physics.Raycast(ray, out hit, range))
-            {
-                // Check if we hit the enemy
-                EnemyAI enemy = hit.collider.GetComponentInParent<EnemyAI>();
-                if (enemy != null)
-                {
-                    Debug.Log("Taser hit Enemy! Stunned for " + stunDuration + " seconds.");
-                    enemy.TakeStun(stunDuration);
-                }
-                else
-                {
-                    Debug.Log("Taser missed the enemy. Hit: " + hit.collider.name);
-                }
-            }
+            if (h.distance >= reach || Mine(h.transform)) continue;
+            reach = h.distance;
+            found = h.collider.GetComponentInParent<EnemyAI>();
         }
+        end = ray.GetPoint(reach);
+        if (found != null) return found;
+        foreach (RaycastHit h in Physics.SphereCastAll(ray, 0.35f, range, ~0, QueryTriggerInteraction.Ignore))
+        {
+            EnemyAI e = h.collider.GetComponentInParent<EnemyAI>();
+            if (e == null || h.distance > reach + 0.4f) continue;
+            Vector3 chest = e.transform.position + Vector3.up * 0.35f;
+            if (Physics.Linecast(cam.position, chest, out RaycastHit wall, ~0, QueryTriggerInteraction.Ignore) && !Mine(wall.transform) && !wall.transform.IsChildOf(e.transform)) continue;
+            end = chest;
+            return e;
+        }
+        return null;
+    }
+
+    private bool Mine(Transform t) => t.IsChildOf(transform) || (owner != null && t.IsChildOf(owner.transform));
+
+    /// <summary>The visible current: two arcs that jump about for half a second, blue light, then the next cartridge goes in.</summary>
+    private IEnumerator Discharge(EnemyAI enemy, Vector3 end)
+    {
+        busyUntil = Time.time + 0.55f + (Shots > 0 ? 0.75f : 0f);
+        float hold = busyUntil;
+        busyUntil = Time.time + 0.55f;
+        Vector3 local = enemy != null ? enemy.transform.InverseTransformPoint(end) : Vector3.zero;
+        for (float t = 0f; t < 0.5f; t += Time.deltaTime)
+        {
+            if (Time.deltaTime > 0f)
+            {
+                Vector3 from = muzzle != null ? muzzle.position : transform.position, to = enemy != null ? enemy.transform.TransformPoint(local) : end;
+                bool on = Random.value > 0.18f + t * 0.8f;
+                if (arcs != null) for (int i = 0; i < arcs.Length; i++) if (arcs[i] != null) Arc(arcs[i], from, to, i, on);
+                if (flash != null) { flash.enabled = on; flash.intensity = Random.Range(1.2f, 3f); }
+            }
+            yield return null;
+        }
+        if (arcs != null) foreach (LineRenderer l in arcs) if (l != null) l.enabled = false;
+        if (flash != null) flash.enabled = false;
+
+        if (Shots > 0)
+        {
+            busyUntil = hold;
+            if (cartridge != null) cartridge.enabled = false;
+            yield return new WaitForSeconds(0.38f);
+            if (reloadSound != null) audioSource.PlayOneShot(reloadSound, 0.8f);
+            if (cartridge != null) cartridge.enabled = !holstered;
+        }
+        ShowCharge();
+    }
+
+    private static void Arc(LineRenderer l, Vector3 a, Vector3 b, int which, bool on)
+    {
+        l.enabled = on;
+        if (!on) return;
+        const int n = 30;
+        if (l.positionCount != n) l.positionCount = n;
+        Vector3 dir = b - a, side = Vector3.Cross(dir, Vector3.up).normalized, up = Vector3.Cross(side, dir).normalized;
+        float wild = Mathf.Min(0.045f, dir.magnitude * 0.016f), apart = which == 0 ? -0.05f : 0.05f;
+        for (int i = 0; i < n; i++)
+        {
+            float k = i / (n - 1f), m = Mathf.Sin(k * Mathf.PI);
+            Vector3 p = a + dir * k + side * (apart * k);
+            if (i > 0 && i < n - 1) p += (side * Random.Range(-1f, 1f) + up * Random.Range(-1f, 1f)) * (wild * (0.3f + m));
+            l.SetPosition(i, p);
+        }
+    }
+
+    private void ShowCharge()
+    {
+        if (chargeLamps == null || lampOn == null || lampOff == null) return;
+        int n = Shots;
+        for (int i = 0; i < chargeLamps.Length; i++) if (chargeLamps[i] != null) chargeLamps[i].sharedMaterial = i < n ? lampOn : lampOff;
+        if (cartridge != null && !holstered) cartridge.enabled = n > 0;
     }
 }

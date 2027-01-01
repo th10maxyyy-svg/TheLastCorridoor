@@ -4,7 +4,7 @@ using UnityEngine.AI;
 [RequireComponent(typeof(NavMeshAgent))]
 public class EnemyAI : MonoBehaviour
 {
-    public enum AIState { Dormant, Patrol, Chase, Search, InvestigateSound, Tease, LeaveTease, VanishAfterKill, Stunned, CinematicEscape, BasementRefuse }
+    public enum AIState { Dormant, Patrol, Chase, Search, InvestigateSound, Tease, LeaveTease, VanishAfterKill, Stunned, CinematicEscape, BasementRefuse, Torment }
 
     [Header("State")]
     [SerializeField] private AIState currentState = AIState.Dormant; // Starts asleep!
@@ -34,7 +34,7 @@ public class EnemyAI : MonoBehaviour
     [SerializeField] private AudioClip ambientSound;
     [SerializeField] private AudioClip[] teaseVoiceLines; // Voice lines for teasing the player
     [Tooltip("Clown ke random bolne ke sounds (laughs, grunts) isme dalein")]
-    [SerializeField] private AudioClip[] patrolVoiceLines; 
+    [SerializeField] private AudioClip[] patrolVoiceLines;
     [SerializeField] private float minVoiceDelay = 5f;
     [SerializeField] private float maxVoiceDelay = 15f;
     [SerializeField] private float stepInterval = 0.6f;
@@ -49,9 +49,9 @@ public class EnemyAI : MonoBehaviour
 
     [Header("Attack Animation Timing")]
     [Tooltip("Attack clip (Hell Slammer A) shuru hone ke itne seconds baad damage lagta hai. Isay clip ke 'slam' wale moment ke mutabiq set karein.")]
-    public float attackHitDelay = 1.4f;
+    public float attackHitDelay = 2.15f;
     [Tooltip("Attack animation ki lambai (seconds). Agla attack isse pehle nahi hota, taake animation beech mein restart na ho.")]
-    public float attackAnimLength = 2.4f;
+    public float attackAnimLength = 2.7f;
 
     private float stepTimer = 0f;
     private float teaseTimer = 0f; // Timer for how long the enemy teases
@@ -76,7 +76,7 @@ public class EnemyAI : MonoBehaviour
     // Breadcrumb system for safe teleports
     private System.Collections.Generic.List<Vector3> playerBreadcrumbs = new System.Collections.Generic.List<Vector3>();
     private float breadcrumbTimer = 0f;
-    
+
     private float navMeshCheckCooldown = 0f;
 
     [Header("Chase Settings")]
@@ -92,7 +92,6 @@ public class EnemyAI : MonoBehaviour
     private PlayerController playerController;
     private float lostSightTimer = 0f;
     private float stunEndTime = 0f;
-    private float stunOriginalXRotation = 0f;
     private bool externallyActivated = false;
     private float playerMissingWarnTime = 0f;
 
@@ -130,22 +129,43 @@ public class EnemyAI : MonoBehaviour
     [SerializeField] private float rageSpeedMultiplier = 1.2f;
 
     // the scene was saved with soft values (walk 1, run 5, 90 degree view): these floors keep him a real threat.
-    private const float MinPatrolSpeed = 2.0f, MaxPatrolSpeed = 2.4f;   // walk animation plays below Speed 2.5, run above it
-    private const float MinChaseSpeed = 6.6f, MinDetectionRange = 16f, MinFov = 140f, MinAttackRange = 2.0f, MinDamage = 30f, MinLoseSight = 5f;
+    // Walking pace = the pace of his walk animation (1.25 m/s): he used to glide over the floor at twice the speed of his legs.
+    private const float MinPatrolSpeed = 1.6f, MaxPatrolSpeed = 1.9f;    // walk animation plays below Speed 2.5, run above it
+    private const float CreepSpeed = 2.4f;                               // bent forward, looking for the player
+    private const float UnseenSpeed = 5.2f;                              // far away and out of sight he RUNS: his steps race through the building
+    private const float DashSpeed = 5.8f;                                // a sudden run on his stroll (JokerMind)
+    private const float MaxHuntSpeed = 9.8f;                             // nothing makes him faster than this (the player sprints 7)
+    private const float MinChaseSpeed = 7.2f, MinDetectionRange = 16f, MinFov = 140f, MinAttackRange = 2.0f, MinDamage = 30f, MinLoseSight = 5f;
     private float rageUntil = 0f;
     private float voiceMuteUntil = 0f;   // while set, no random laughs / ambient loop (used around the basement scene)
 
-    /// <summary>Length of his tease line ("Peek-a-boo, I finally found you"), so the scene can wait until he has finished saying it.</summary>
+    // ------------------------------------------------------------------ his voice (see JokerVoice)
+    private JokerVoice voice;
+    /// <summary>His mouth: all of his lines, sorted by situation.</summary>
+    public JokerVoice Voice { get { if (voice == null) voice = GetComponent<JokerVoice>(); return voice; } }
+
+    /// <summary>Says a random line for this situation (only if he is not already talking, unless 'interrupt').</summary>
+    public void Say(JokerVoice.Line line, bool interrupt = false)
+    {
+        if (Voice != null) voice.Say(line, interrupt);
+    }
+
+    /// <summary>Says exactly this clip.</summary>
+    public void Say(AudioClip clip)
+    {
+        if (clip == null) return;
+        if (Voice != null) voice.Speak(clip);
+        else if (enemyAudioSource != null) { enemyAudioSource.PlayOneShot(clip); Subtitles.ForClip(clip); }
+    }
+
     /// <summary>Plays his tease line (used by the ending cinematic).</summary>
     public void PlayTeaseLine()
     {
-        if (enemyAudioSource != null && teaseVoiceLines != null && teaseVoiceLines.Length > 0 && teaseVoiceLines[0] != null)
-        {
-            enemyAudioSource.Stop();
-            { enemyAudioSource.PlayOneShot(teaseVoiceLines[0]); Subtitles.ForClip(teaseVoiceLines[0]); }
-        }
+        if (enemyAudioSource != null) enemyAudioSource.Stop();
+        if (teaseVoiceLines != null && teaseVoiceLines.Length > 0) Say(teaseVoiceLines[0]);
     }
 
+    /// <summary>Length of his tease line ("Peek-a-boo, I finally found you"), so the scene can wait until he has finished saying it.</summary>
     public float TeaseDialogueLength
     {
         get { return (teaseVoiceLines != null && teaseVoiceLines.Length > 0 && teaseVoiceLines[0] != null) ? teaseVoiceLines[0].length : 0f; }
@@ -157,10 +177,14 @@ public class EnemyAI : MonoBehaviour
     private float nextStalkPauseTime = 0f;
     private float stalkPauseUntil = 0f;
     private float nextSpottedLineTime = 0f;
+    private bool saidPeekaboo;
+    private float nextTaunt;
+    private int strollTurn;
     private float chaseYellUntil = 0f;
 
     void Awake()
     {
+        JokerPhantom.Roomy(gameObject);
         agent = GetComponent<NavMeshAgent>();
         ApplyClownTuning();
         if (BaseChaseSpeed <= 0f) // (may already be set if the adaptive AI configured us while inactive)
@@ -173,6 +197,11 @@ public class EnemyAI : MonoBehaviour
 
         LoadDefaultAudio();
         if (GetComponent<EnemyHorrorFX>() == null) gameObject.AddComponent<EnemyHorrorFX>();
+        if (GetComponent<JokerFeet>() == null) gameObject.AddComponent<JokerFeet>();      // no sliding, no sinking into the floor
+        if (GetComponent<JokerRun>() == null) gameObject.AddComponent<JokerRun>();        // weight: he leans, he brakes, he snatches
+        mind = GetComponent<JokerMind>();
+        torment = GetComponent<JokerTorment>();
+        body = GetComponent<JokerBody>();
 
         // Failsafe: Agar user enemy ko disable karna bhool jaye, to game shuru hote hi ye khud chupp jayega!
         // (Lekin agar kisi script ne isay jagane ke liye EnsureActive() call kiya hai to wapas band na ho)
@@ -184,7 +213,7 @@ public class EnemyAI : MonoBehaviour
 
     private void ApplyClownTuning()
     {
-        if (!slamOffsetCaptured) { slamRotationOffset = attackRotationOffset; slamOffsetCaptured = true; } // the scene's value belongs to the clown's own (sideways) slam clip
+        if (!slamOffsetCaptured) { slamRotationOffset = Mathf.DeltaAngle(0f, attackRotationOffset); slamOffsetCaptured = true;   /* BUG FIX: the short way round (he used to spin by 250 degrees) */ } // the scene's value belongs to the clown's own (sideways) slam clip
         attackRotationOffset = 0f;   // the zombie swipe clip already faces forward
         patrolSpeed = Mathf.Clamp(patrolSpeed, MinPatrolSpeed, MaxPatrolSpeed);
         chaseSpeed = Mathf.Max(chaseSpeed, MinChaseSpeed);
@@ -204,8 +233,8 @@ public class EnemyAI : MonoBehaviour
         if (agent != null)
         {
             // snappy movement: the default agent accelerates and turns so slowly that he looked heavy and "stuck on rails"
-            agent.acceleration = 40f;
-            agent.angularSpeed = 480f;
+            agent.acceleration = 38f;
+            agent.angularSpeed = 720f;
             agent.autoBraking = false;
             agent.obstacleAvoidanceType = ObstacleAvoidanceType.LowQualityObstacleAvoidance;
         }
@@ -223,8 +252,10 @@ public class EnemyAI : MonoBehaviour
         }
         if (patrolVoiceLines == null || patrolVoiceLines.Length == 0)
         {
-            patrolVoiceLines = LoadClips("HorrorAudio/oliper18-scary-laugh-377526", "HorrorAudio/joker-2008-laugh");
+            patrolVoiceLines = LoadClips("HorrorAudio/oliper18-scary-laugh-377526");
         }
+        // his footstep list was empty in the scene, so he walked without a sound - and "listen for his footsteps" is a hint!
+        if (footstepSounds == null || footstepSounds.Length == 0) footstepSounds = ProcAudio.HeavySteps;
         if (enemyAudioSource != null)
         {
             // 3D voice so the player can tell WHERE he is in the dark
@@ -247,15 +278,108 @@ public class EnemyAI : MonoBehaviour
     }
 
     /// <summary>He spotted the player: start the chase with a "Peek-a-boo... I finally found you!" (not every few seconds).</summary>
-    private void BeginChase()
+    private JokerMind mind;
+    private JokerTorment torment;
+    /// <summary>"Peek-a-boo... I finally found you" - his very first words to the player.</summary>
+    public AudioClip PeekLine { get { saidPeekaboo = true; return teaseVoiceLines != null && teaseVoiceLines.Length > 0 ? teaseVoiceLines[0] : null; } }
+    public bool ClearLineToPlayer => HasLineOfSightToPlayer();
+    /// <summary>May he stroll to this place? (the basement is closed to him until he has broken in)</summary>
+    public bool CanPatrolTo(Vector3 p) => BasementOpenToHim || IsInBasement(transform.position) || !IsInBasement(p);
+    public void NewPatrolTarget() { if (currentState == AIState.Patrol && agent != null && agent.isOnNavMesh) { stalkPauseUntil = 0f; GetNewPatrolTarget(); } }
+
+    /// <summary>He starts to play with the player (JokerTorment moves him until LeaveTorment).</summary>
+    public void EnterTorment()
     {
+        currentState = AIState.Torment;
+        stalkPauseUntil = 0f;
+        sawPlayerHide = false;
+        ResetAnimTriggers();
+        if (enemyAudioSource != null) { enemyAudioSource.Stop(); enemyAudioSource.clip = null; }
+        if (playerTransform != null) lastKnownPosition = playerTransform.position;
+    }
+
+    /// <summary>The play is over: he hunts ('rage' seconds at full speed) or strolls on.</summary>
+    public void LeaveTorment(bool hunt, float rage, float blindFor = 6f)
+    {
+        if (currentState != AIState.Torment) return;
+        if (agent.isActiveAndEnabled && agent.isOnNavMesh) agent.isStopped = false;
+        agent.updateRotation = true;
+        if (hunt)
+        {
+            currentState = AIState.Chase;
+            lostSightTimer = 0f;
+            if (playerTransform != null) lastKnownPosition = playerTransform.position;
+            rageUntil = Time.time + rage;
+            nextTaunt = Time.time + Random.Range(2.5f, 4f);
+            nextSpottedLineTime = Time.time + 12f;
+            nextAttackTime = Time.time + 0.4f;
+        }
+        else
+        {
+            currentState = AIState.Patrol;
+            ignorePlayerTimer = Mathf.Max(ignorePlayerTimer, blindFor);
+            hasInitializedPatrol = false;
+        }
+    }
+
+    /// <summary>Gone: he is somewhere else in the building, out of the player's sight.</summary>
+    public void SlipAway(float from, float to)
+    {
+        if (playerTransform == null || !agent.isOnNavMesh) return;
+        Vector3 pl = playerTransform.position, eye = pl + Vector3.up * 0.7f;
+        NavMeshPath path = new NavMeshPath();
+        Vector3 feet = NavMesh.SamplePosition(transform.position - Vector3.up * agent.baseOffset, out NavMeshHit me, 1.5f, NavMesh.AllAreas) ? me.position : transform.position;
+        for (int i = 0; i < 110; i++)
+        {
+            // no luck at this distance: look nearer and further away
+            float easy = i < 40 ? 0f : (i - 40) / 70f;
+            Vector2 c = Random.insideUnitCircle.normalized * Random.Range(Mathf.Lerp(from, 7f, easy), to + easy * 12f);
+            if (!NavMesh.SamplePosition(pl + new Vector3(c.x, 0f, c.y), out NavMeshHit hit, 4f, NavMesh.AllAreas) || !CanPatrolTo(hit.position)) continue;
+            if (!Physics.Linecast(eye, hit.position + Vector3.up * 1.6f, ~0, QueryTriggerInteraction.Ignore)) continue;
+            if (!NavMesh.CalculatePath(hit.position, feet, NavMesh.AllAreas, path) || path.status != NavMeshPathStatus.PathComplete) continue;
+            if (agent.Warp(hit.position)) return;
+        }
+        // the basement is small and full of closed doors: then he is upstairs again, near the way down
+        if (!IsInBasement(pl) || !haveAboveBasement) return;
+        for (int i = 0; i < 30; i++)
+        {
+            Vector2 c = Random.insideUnitCircle * (4f + i * 0.4f);
+            if (!NavMesh.SamplePosition(lastAboveBasement + new Vector3(c.x, 0f, c.y), out NavMeshHit hit, 2.5f, NavMesh.AllAreas) || IsInBasement(hit.position)) continue;
+            if (agent.Warp(hit.position)) return;
+        }
+    }
+
+    /// <summary>Somewhere else a great scene is played with his double: he is far away and does not care for the player until it is over.</summary>
+    public void StandAside(float seconds)
+    {
+        if (!isActiveAndEnabled || currentState == AIState.Chase || currentState == AIState.Torment) return;
+        asideUntil = Time.time + seconds;
+        ignorePlayerTimer = Mathf.Max(ignorePlayerTimer, seconds);
+        voiceMuteUntil = Mathf.Max(voiceMuteUntil, asideUntil);
+        SlipAway(16f, 30f);
+        if (currentState != AIState.Patrol) ForcePatrol();
+    }
+    private float asideUntil;
+
+    private static bool toldLookBack;
+
+    private void BeginChase(bool mayPlay = true)
+    {
+        if (!toldLookBack && playerController != null && !playerController.isHidden) { toldLookBack = true; InteractionRaycast.Notify(playerStats, "Hold Q to look behind you.", 3f); }
+        if (mayPlay && torment != null && Time.time >= voiceMuteUntil && torment.TryBegin()) return;   // cat and mouse first
         currentState = AIState.Chase;
+        standing = false;
+        if (playerTransform != null) lastKnownPosition = playerTransform.position;
+        nextBurst = Time.time + Random.Range(1f, 2f);
         sawPlayerHide = false;
         stalkPauseUntil = 0f;
-        if (Time.time >= nextSpottedLineTime && teaseVoiceLines != null && teaseVoiceLines.Length > 0 && enemyAudioSource != null)
+        nextTaunt = Time.time + Random.Range(3.5f, 6f);
+        if (Time.time >= nextSpottedLineTime)
         {
-            { enemyAudioSource.PlayOneShot(teaseVoiceLines[0]); Subtitles.ForClip(teaseVoiceLines[0]); }
-            nextSpottedLineTime = Time.time + 20f;
+            // the first time: the long "Peek-a-boo... I finally found you"; later one of his short lines
+            if (!saidPeekaboo && teaseVoiceLines != null && teaseVoiceLines.Length > 0) { saidPeekaboo = true; Say(teaseVoiceLines[0]); }
+            else Say(JokerVoice.Line.Spotted, true);
+            nextSpottedLineTime = Time.time + 12f;
             // NO tease pose here: spotting the player only plays his voice - he keeps running straight at them.
             // (The tease / yell pose is reserved for the basement scene, see StartTeasing.)
             rageUntil = Mathf.Max(rageUntil, Time.time + 3f);
@@ -285,6 +409,8 @@ public class EnemyAI : MonoBehaviour
 
     void OnDisable()
     {
+        FreeAfterPull();
+        if (underLook != null) SeeUnder(0f, Vector3.zero);
         // If disabled mid-stun the coroutine dies - never leave him frozen/lying down
         if (currentState == AIState.Stunned)
         {
@@ -354,11 +480,11 @@ public class EnemyAI : MonoBehaviour
         if (!agent.isOnNavMesh)
         {
             navMeshCheckCooldown -= Time.deltaTime;
-            
+
             if (navMeshCheckCooldown <= 0f)
             {
                 navMeshCheckCooldown = 1f; // Check once per second, NOT every frame!
-                
+
                 // Try to snap/warp the enemy to the nearest NavMesh point
                 NavMeshHit hit;
                 if (NavMesh.SamplePosition(transform.position, out hit, 10.0f, NavMesh.AllAreas))
@@ -372,7 +498,7 @@ public class EnemyAI : MonoBehaviour
                     if (playerTransform != null && Vector3.Distance(transform.position, playerTransform.position) > 30f)
                     {
                         Debug.Log("Enemy bohat pichay reh gaya tha, teleporting safely using Breadcrumbs.");
-                        
+
                         // Safe Teleport: Player jahan 5-10 second pehle tha, wahan teleport karo!
                         if (playerBreadcrumbs.Count > 5)
                         {
@@ -397,13 +523,13 @@ public class EnemyAI : MonoBehaviour
         }
 
         // Ensure agent is not stopped (unless dormant, teasing or stunned)
-        if (agent.isStopped && currentState != AIState.Dormant && currentState != AIState.Tease && currentState != AIState.LeaveTease && currentState != AIState.Stunned && currentState != AIState.VanishAfterKill && currentState != AIState.CinematicEscape && currentState != AIState.BasementRefuse && (playerStats == null || !playerStats.IsDead()))
+        if (agent.isStopped && currentState != AIState.Dormant && currentState != AIState.Tease && currentState != AIState.LeaveTease && currentState != AIState.Stunned && currentState != AIState.VanishAfterKill && currentState != AIState.CinematicEscape && currentState != AIState.BasementRefuse && currentState != AIState.Torment && !Savouring && !standing && !pulling && Time.time >= doorUntil && (playerStats == null || !playerStats.IsDead()))
         {
             agent.isStopped = false;
         }
 
         // Attack ke waqt rotation band hoti hai - chase ke ilawa har state mein NavMesh ko wapas rotation do (warna enemy ulta chalta tha)
-        if (currentState != AIState.Chase && currentState != AIState.Stunned && !agent.updateRotation)
+        if (currentState != AIState.Chase && currentState != AIState.Stunned && currentState != AIState.Torment && !agent.updateRotation)
         {
             agent.updateRotation = true;
         }
@@ -416,10 +542,18 @@ public class EnemyAI : MonoBehaviour
         if (enemyAnimator != null)
         {
             float animSpeed = agent.velocity.magnitude;
+            // his legs begin to run in the moment he WANTS to run (he used to glide half a second before the legs came)
+            if (agent.speed > 2.6f && !agent.isStopped && agent.desiredVelocity.sqrMagnitude > 4f) animSpeed = Mathf.Max(animSpeed, 2.7f);
             // Ending cinematic: while he stands screaming, leftover agent velocity must not pull him out of the yell pose
             if (currentState == AIState.CinematicEscape && (cinematicHolding || (hasFlinched && flinchTimer > 0f))) animSpeed = 0f;
+            // BUG FIX: he struck while still moving, so the legs took over at once: the player was hurt by a swing nobody saw
+            if (Striking) animSpeed = 0f;
             enemyAnimator.SetFloat("Speed", animSpeed);
+            enemyAnimator.SetBool(CreepParam, currentState == AIState.Search || (currentState == AIState.Torment && torment != null && torment.Creeping));
         }
+        // his running laugh steps back while he says something
+        if (enemyAudioSource != null)
+            enemyAudioSource.volume = Mathf.MoveTowards(enemyAudioSource.volume, Voice != null && voice.Speaking ? 0.35f : 1f, Time.deltaTime * 3f);
 
         // Start patrolling once the agent is on the NavMesh
         if (!hasInitializedPatrol)
@@ -449,6 +583,7 @@ public class EnemyAI : MonoBehaviour
         }
 
         BasementStory();
+        ListenForPlayer();
 
         switch (currentState)
         {
@@ -486,6 +621,8 @@ public class EnemyAI : MonoBehaviour
             case AIState.BasementRefuse:
                 BasementRefuseBehavior();
                 break;
+            case AIState.Torment:
+                break;   // JokerTorment moves him
         }
     }
 
@@ -531,7 +668,7 @@ public class EnemyAI : MonoBehaviour
         cinematicRetreatTarget = retreatTarget;
         cinematicAnimationName = animationName;
         hasFlinched = false;
-        
+
         if (agent.isActiveAndEnabled && agent.isOnNavMesh)
         {
             agent.isStopped = false;
@@ -576,21 +713,39 @@ public class EnemyAI : MonoBehaviour
         if (scream) PlayScream();
     }
 
-    /// <summary>Plays one of his tease/scream voice lines.</summary>
-    public void PlayScream()
-    {
-        if (enemyAudioSource != null && teaseVoiceLines != null && teaseVoiceLines.Length > 0)
-        {
-            AudioClip clip = teaseVoiceLines[Random.Range(0, teaseVoiceLines.Length)];
-            if (clip != null) { enemyAudioSource.PlayOneShot(clip); Subtitles.ForClip(clip); }
-        }
-    }
+    /// <summary>His loud laugh.</summary>
+    public void PlayScream() => Say(JokerVoice.Line.Laugh, true);
 
     private void StandUpFromStun()
     {
-        if (enemyAnimator != null) enemyAnimator.speed = 1f;
-        transform.localEulerAngles = new Vector3(stunOriginalXRotation, transform.localEulerAngles.y, transform.localEulerAngles.z);
+        ShowShock(false);
+        if (enemyAnimator != null)
+        {
+            enemyAnimator.speed = 1f;
+            if (enemyAnimator.isActiveAndEnabled) enemyAnimator.CrossFadeInFixedTime(IdleState, 0.2f, 0);
+        }
         if (agent != null) agent.updateRotation = true;
+    }
+
+    private static readonly int CreepParam = Animator.StringToHash("Creep");
+    private const string IdleState = "Male Standing Pose";
+
+    [Header("Taser")]
+    [Tooltip("Sparks and blue light on his body while the current runs through him")]
+    public GameObject shockEffect;
+    private CapsuleCollider bodyCollider;
+    private float bodyRadius;
+
+    /// <summary>Electric arcs on/off. While he is stunned his collider is slim, so the player can squeeze past him in a corridor.</summary>
+    private void ShowShock(bool on)
+    {
+        if (shockEffect != null) shockEffect.SetActive(on);
+        if (bodyCollider == null)
+        {
+            bodyCollider = GetComponent<CapsuleCollider>();
+            if (bodyCollider != null) bodyRadius = bodyCollider.radius;
+        }
+        if (bodyCollider != null) bodyCollider.radius = on ? Mathf.Min(bodyRadius, 0.2f) : bodyRadius;
     }
 
     private void CinematicEscapeBehavior()
@@ -634,21 +789,18 @@ public class EnemyAI : MonoBehaviour
                 // Reached the door, trigger the flinch/scream!
                 hasFlinched = true;
                 flinchTimer = cinematicFlinchDuration; // Scream at the gate
-                
+
                 if (agent.isActiveAndEnabled && agent.isOnNavMesh)
                 {
                     agent.isStopped = true;
                 }
-                
+
                 if (enemyAnimator != null && !string.IsNullOrEmpty(cinematicAnimationName))
                 {
                     enemyAnimator.SetTrigger(cinematicAnimationName); // Trigger custom user animation
                 }
-                
-                if (!silentCinematicVoice && enemyAudioSource != null && teaseVoiceLines != null && teaseVoiceLines.Length > 0)
-                {
-                    { enemyAudioSource.PlayOneShot(teaseVoiceLines[0]); Subtitles.ForClip(teaseVoiceLines[0]); } // Scream sound
-                }
+
+                if (!silentCinematicVoice && teaseVoiceLines != null && teaseVoiceLines.Length > 0) Say(teaseVoiceLines[0]); // Scream sound
             }
         }
         // 2. Screaming at the light
@@ -698,9 +850,18 @@ public class EnemyAI : MonoBehaviour
                 weight = Mathf.Lerp(weight, next.IsName("Slam") ? 1f : 0f, k);
             }
             enemyAnimator.transform.localRotation = Quaternion.Euler(0f, slamRotationOffset * weight, 0f);
-            
+
             // Paon ko hawa mein janay se rokne ke liye position bhi lock rakhein
             enemyAnimator.transform.localPosition = new Vector3(0, groundOffset, 0);
+
+            // BUG FIX: the slam clip itself walks two metres forward. He went right through the player, hit the air behind and flew back.
+            // He strikes where he stands (the step towards the player is his own, see ChaseBehavior).
+            if (weight > 0f && enemyAnimator.isHuman)
+            {
+                Transform hip = enemyAnimator.GetBoneTransform(HumanBodyBones.Hips);
+                Vector3 off = hip.position - transform.position; off.y = 0f;
+                hip.position -= off * Mathf.Clamp01(weight * 6f);
+            }
         }
     }
 
@@ -718,9 +879,27 @@ public class EnemyAI : MonoBehaviour
         return currentState == AIState.Patrol || currentState == AIState.Search || currentState == AIState.InvestigateSound;
     }
 
+    private float nextListen;
+    /// <summary>SPRINTING IS LOUD: running steps can be heard through the rooms around him (walking and crouching cannot).</summary>
+    private void ListenForPlayer()
+    {
+        if (Time.time < nextListen || playerController == null) return;
+        nextListen = Time.time + 0.5f;
+        if (ignorePlayerTimer > 0f || playerController.isHidden || playerController.isCinematicPlaying || playerController.IsWakingUp) return;
+        if (!playerController.IsSprinting || playerController.GetCurrentSpeed() < 4f) return;
+        HearNoise(playerTransform.position, SprintHearing);
+    }
+    private const float SprintHearing = 13f;
+
+    /// <summary>A noise that can only be heard within 'radius' metres.</summary>
+    public void HearNoise(Vector3 noiseLocation, float radius)
+    {
+        if (Vector3.Distance(transform.position, noiseLocation) <= radius) HearNoise(noiseLocation);
+    }
+
     public void HearNoise(Vector3 noiseLocation)
     {
-        if (!CanBeDistractedByNoise()) return;
+        if (!CanBeDistractedByNoise() || Time.time < asideUntil) return;
         if (agent == null || !agent.isActiveAndEnabled || !agent.isOnNavMesh) return;
 
         // Ignore noises from a different floor (e.g. basement vs ground/upper floor)
@@ -730,6 +909,7 @@ public class EnemyAI : MonoBehaviour
         if (Vector3.Distance(transform.position, noiseLocation) > detectionRange * 2f) return;
 
         Debug.Log("EnemyAI: Heard a noise! Investigating...");
+        if (currentState != AIState.InvestigateSound && Time.time >= nextSearchLine && Time.time >= voiceMuteUntil) { Say(JokerVoice.Line.Search); nextSearchLine = Time.time + Random.Range(6f, 10f); }
         soundInvestigationPoint = noiseLocation;
         currentState = AIState.InvestigateSound;
         currentInvestigateDuration = 3f; // Default search time
@@ -745,7 +925,7 @@ public class EnemyAI : MonoBehaviour
 
     public void ForceInvestigate(Vector3 noiseLocation, float searchTime = 15f)
     {
-        if (!CanBeDistractedByNoise()) return;
+        if (!CanBeDistractedByNoise() || Time.time < asideUntil) return;
 
         Debug.Log("EnemyAI: FORCED to investigate loud noise!");
         soundInvestigationPoint = noiseLocation;
@@ -760,15 +940,16 @@ public class EnemyAI : MonoBehaviour
             if (NavMesh.SamplePosition(noiseLocation, out hit, 5f, NavMesh.AllAreas))
             {
                 agent.SetDestination(hit.position);
-                agent.speed = chaseSpeed * 0.9f; 
+                agent.speed = chaseSpeed * 0.9f;
             }
         }
     }
 
+    private float lookFrom;
     private void InvestigateSoundBehavior()
     {
         HandleFootsteps();
-        
+
         if (CanSeePlayer())
         {
             BeginChase();
@@ -779,7 +960,12 @@ public class EnemyAI : MonoBehaviour
         if (!agent.pathPending && (agent.remainingDistance < 1f || agent.pathStatus == UnityEngine.AI.NavMeshPathStatus.PathInvalid || !agent.hasPath))
         {
             soundInvestigateTimer += Time.deltaTime;
-            
+
+            // he stands over the place and looks to one side, then to the other
+            if (soundInvestigateTimer <= Time.deltaTime * 1.5f) lookFrom = transform.eulerAngles.y;
+            float swing = Mathf.Sin(Mathf.Clamp01(soundInvestigateTimer / Mathf.Min(3.4f, currentInvestigateDuration)) * Mathf.PI * 2f) * 75f;
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.Euler(0f, lookFrom + swing, 0f), 150f * Time.deltaTime);
+
             // Look around for the specified duration
             if (soundInvestigateTimer > currentInvestigateDuration)
             {
@@ -818,46 +1004,53 @@ public class EnemyAI : MonoBehaviour
             agent.isStopped = true;
             agent.velocity = Vector3.zero;
         }
-        agent.updateRotation = false; // NavMesh must not fight the "lying down" rotation
+        agent.updateRotation = false;
 
-        // electric shock: the animation shudders for a moment, then he drops
-        if (enemyAnimator != null) enemyAnimator.speed = 0f;
-
-        stunOriginalXRotation = transform.localEulerAngles.x;
-        float startX = stunOriginalXRotation;
-        Vector3 e = transform.localEulerAngles;
-
-        // fall to the floor (about 0.3 s, accelerating like a real fall) with a small jerk
-        float t = 0f;
-        while (t < 0.3f)
+        // 1. the current throws him back: he screams and staggers
+        ShowShock(true);
+        Say(JokerVoice.Line.Hurt, true);
+        if (enemyAudioSource != null) { enemyAudioSource.Stop(); enemyAudioSource.clip = null; }
+        if (enemyAnimator != null)
         {
-            t += Time.deltaTime;
-            float k = Mathf.Clamp01(t / 0.3f); k *= k;
-            float jerk = Mathf.Sin(t * 90f) * (1f - k) * 4f;
-            transform.localEulerAngles = new Vector3(Mathf.LerpAngle(startX, 90f, k) + jerk, e.y, e.z);
+            enemyAnimator.speed = 1f;
+            enemyAnimator.CrossFadeInFixedTime("Light Hit", 0.05f, 0, 0.35f);
+        }
+        for (float t = 0f; t < 1.3f && currentState == AIState.Stunned; t += Time.deltaTime)
+        {
+            if (agent.isActiveAndEnabled && agent.isOnNavMesh) agent.Move(-transform.forward * (0.9f * (1f - t / 1.3f) * Time.deltaTime));
             yield return null;
         }
-        transform.localEulerAngles = new Vector3(90f, e.y, e.z);
 
-        while (Time.time < stunEndTime) yield return null;
+        // 2. bent double, holding his head, while the current runs through him
+        const float bentFrom = 1.0f, bentTo = 4.9f, straighten = 1.6f;
+        if (enemyAnimator != null && currentState == AIState.Stunned) enemyAnimator.CrossFadeInFixedTime("Agony", 0.3f, 0, bentFrom);
+        float clipTime = bentFrom;
+        while (Time.time < stunEndTime - straighten && currentState == AIState.Stunned)
+        {
+            clipTime += Time.deltaTime;
+            if (clipTime > bentTo)
+            {
+                clipTime = bentFrom;
+                if (enemyAnimator != null) enemyAnimator.CrossFadeInFixedTime("Agony", 0.45f, 0, bentFrom);
+                Say(JokerVoice.Line.Hurt);
+            }
+            yield return null;
+        }
 
         // Something else (e.g. the ending cinematic) took over while he was stunned - don't overwrite that state
-        if (currentState != AIState.Stunned) yield break;
+        if (currentState != AIState.Stunned) { ShowShock(false); yield break; }
 
-        // get up (about 0.7 s, slow at first)
-        t = 0f;
-        Vector3 e2 = transform.localEulerAngles;
-        while (t < 0.7f)
+        // 3. the current is gone: he straightens up, slowly, and looks for the player
+        ShowShock(false);
+        if (enemyAnimator != null) enemyAnimator.CrossFadeInFixedTime("Agony", 0.5f, 0, 5.4f);
+        Say(JokerVoice.Line.Rise, true);
+        while (Time.time < stunEndTime + 0.3f)
         {
-            t += Time.deltaTime;
-            float k = Mathf.Clamp01(t / 0.7f); k = 1f - (1f - k) * (1f - k);
-            transform.localEulerAngles = new Vector3(Mathf.LerpAngle(90f, startX, k), e2.y, e2.z);
             yield return null;
             if (currentState != AIState.Stunned) yield break;
         }
-        transform.localEulerAngles = new Vector3(startX, e2.y, e2.z);
+        if (enemyAnimator != null) enemyAnimator.CrossFadeInFixedTime(IdleState, 0.25f, 0);
         agent.updateRotation = true;
-        if (enemyAnimator != null) enemyAnimator.speed = 1f; // Unfreeze animation
 
         // After the stun he is furious: straight back on the hunt, faster for a few seconds
         if (playerTransform != null)
@@ -887,20 +1080,12 @@ public class EnemyAI : MonoBehaviour
 
     private void PatrolBehavior()
     {
-        agent.speed = patrolSpeed;
+        // far away he hurries (nobody sees it), near the player he takes his time
+        bool farAway = playerTransform != null && Vector3.Distance(transform.position, playerTransform.position) > 18f;
+        agent.speed = farAway && !StoryKeepsHimCalm ? UnseenSpeed : dashing ? DashSpeed : patrolSpeed;
+        if (dashing && playerTransform != null && Vector3.Distance(transform.position, playerTransform.position) < 5f) dashing = false;
         HandleFootsteps();
-
-        // Clown ki random darawni aawazein (Random Voices)
-        if (patrolVoiceLines != null && patrolVoiceLines.Length > 0 && Time.time >= nextVoiceTime && Time.time >= voiceMuteUntil)
-        {
-            AudioClip voice = patrolVoiceLines[Random.Range(0, patrolVoiceLines.Length)];
-            if (enemyAudioSource != null && voice != null)
-            {
-                enemyAudioSource.PlayOneShot(voice); Subtitles.ForClip(voice); // Play without stopping ambient sound
-            }
-            // Naya time set karein agli aawaz ke liye
-            nextVoiceTime = Time.time + Random.Range(minVoiceDelay, maxVoiceDelay);
-        }
+        StrollVoice();
 
         ResetAudioToAmbient();
 
@@ -943,14 +1128,35 @@ public class EnemyAI : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// What he does with his mouth while he strolls through the building: he whistles a few bars of "Pop Goes the Weasel"
+    /// (always stopping before the last line), talks to himself, chuckles - then it is quiet for a while.
+    /// </summary>
+    private void StrollVoice()
+    {
+        if (Voice == null || voice.Speaking || Time.time < nextVoiceTime || Time.time < voiceMuteUntil) return;
+        switch (strollTurn++ % 5)
+        {
+            case 0: voice.Say(JokerVoice.Line.Whistle); break;
+            case 1: voice.Say(JokerVoice.Line.Stroll); break;
+            case 2: voice.Say(JokerVoice.Line.Chuckle); break;
+            case 3: voice.Say(JokerVoice.Line.Whistle); break;
+            default: voice.Say(JokerVoice.Line.Stroll); break;
+        }
+        nextVoiceTime = Time.time + (voice.mouth != null && voice.mouth.clip != null ? voice.mouth.clip.length : 3f) + Random.Range(minVoiceDelay, maxVoiceDelay);
+    }
+
     // ------------------------------------------------------------------ basement rule + smart escape + doors
-    private const float BasementY = -6f;   // the basement floor is ~17 m below the ground floor
+    private const float BasementY = -1.5f;   // half way down the stairs: the basement floor is 4 m below the ground floor
+    private static bool BasementLeft => SaveManager.instance != null && SaveManager.instance.HasEvent(ObjectiveTracker.DonePrefix + "Basement_Leave");
     private static bool IsInBasement(Vector3 p) => p.y < BasementY;
     private static bool BasementCleared => SaveManager.instance != null &&
         (SaveManager.instance.HasEvent(ObjectiveTracker.DonePrefix + "Basement_Leave") || SaveManager.instance.HasEvent(ObjectiveTracker.DonePrefix + "Generator_Basement"));
 
     private float trappedTimer;
-    private float nextDoorCheck;
+    private float doorUntil, kickAt;
+    private DoorController kickDoor;
+    private bool kicked;
 
     // ------------------------------------------------------------------ basement fake-out
     // After the basement chapter, the FIRST time the player goes back down he stops at the top of the stairs, laughs
@@ -970,6 +1176,7 @@ public class EnemyAI : MonoBehaviour
     private bool refuseStaged;
 
     /// <summary>May he go into the basement right now?</summary>
+    public bool MayEnterBasement => BasementOpenToHim;
     private bool BasementOpenToHim => BasementCleared && HasStoryFlag(FlagBasementFakeOut) && !fakeOutVisit;
 
     private void BasementStory()
@@ -978,13 +1185,13 @@ public class EnemyAI : MonoBehaviour
         Vector3 pl = playerTransform.position;
         if (!IsInBasement(pl))
         {
-            if (pl.y > BasementY + 4f) { lastAboveBasement = pl; haveAboveBasement = true; }
+            if (pl.y > 0.5f) { lastAboveBasement = pl; haveAboveBasement = true; }
             fakeOutVisit = false;
             playerDownTime = 0f;
             return;
         }
         playerDownTime += Time.deltaTime;
-        if (!BasementCleared) return;   // the first basement chapter works exactly as before
+        if (!BasementLeft) return;   // the first basement chapter: the player has to get out of there once
         if (currentState == AIState.Dormant || currentState == AIState.Stunned || currentState == AIState.CinematicEscape ||
             currentState == AIState.VanishAfterKill || currentState == AIState.Tease || currentState == AIState.LeaveTease) return;
 
@@ -1057,11 +1264,7 @@ public class EnemyAI : MonoBehaviour
                 refuseTimer = 5f;
                 agent.isStopped = true;
                 agent.ResetPath();
-                if (patrolVoiceLines != null && patrolVoiceLines.Length > 0 && enemyAudioSource != null)
-                {
-                    AudioClip vl = patrolVoiceLines[Random.Range(0, patrolVoiceLines.Length)];
-                    enemyAudioSource.PlayOneShot(vl); Subtitles.ForClip(vl);
-                }
+                Say(JokerVoice.Line.Laugh, true);
                 voiceMuteUntil = Time.time + 25f;
                 if (refuseStaged)
                     PlayerMonologue.Say(2.2f,
@@ -1137,15 +1340,48 @@ public class EnemyAI : MonoBehaviour
     /// <summary>Closed (unlocked) doors in front of him swing open, instead of him walking through them.</summary>
     private void OpenDoorsOnTheWay()
     {
-        if (Time.time < nextDoorCheck || agent == null || agent.velocity.sqrMagnitude < 0.04f) return;
-        nextDoorCheck = Time.time + 0.2f;
-        Vector3 ahead = transform.position + agent.velocity.normalized * 1.1f;
-        foreach (Collider c in Physics.OverlapSphere(ahead, 1.0f, ~0, QueryTriggerInteraction.Ignore))
+        if (kickDoor != null)
         {
-            DoorController d = c.GetComponentInParent<DoorController>();
-            if (d != null && !d.IsOpen && !d.IsLocked && d.PlayerDiscovered && !string.IsNullOrEmpty(d.RoomName)) d.OpenByEnemy();
+            // the foot hits the door - it flies open
+            if (Time.time >= kickAt)
+            {
+                kickDoor.OpenByEnemy(true);
+                kickDoor = null;
+                if (playerTransform != null) PlayerFeel.Shake(0.5f * Mathf.Clamp01(1f - Vector3.Distance(playerTransform.position, transform.position) / 14f));
+            }
+        }
+        if (Time.time < doorUntil) { if (agent.isOnNavMesh) agent.isStopped = true; if (doorUntil - Time.time < 0.12f && kicked) { kicked = false; if (body != null) body.Rest(0.12f); } return; }
+        if (agent == null || agent.velocity.sqrMagnitude < 0.04f) return;
+        // Every frame and only the door he is really running at. (It used to look every 0.2 s in a ball around him: fast as he is in a hunt
+        // he was through the closed door before the foot came, and he opened doors he only passed.)
+        Vector3 way = agent.velocity; way.y = 0f;
+        float v = way.magnitude;
+        if (v < 0.2f) return;
+        way /= v;
+        bool kick = currentState == AIState.Chase || v > 4f;
+        const float legs = 1.0f;                                         // the leg's length: there he stops and kicks
+        float look = kick ? legs + v * Time.deltaTime * 1.5f : 1.25f;
+        Vector3 chest = transform.position + Vector3.up * 0.1f;
+        int n = Physics.SphereCastNonAlloc(chest - way * 0.35f, 0.24f, way, doorHits, look + 0.35f, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
+        {
+            DoorController d = doorHits[i].collider.GetComponentInParent<DoorController>();
+            if (d == null || d.IsOpen || d.IsLocked || !d.PlayerDiscovered || string.IsNullOrEmpty(d.RoomName)) continue;
+            if (!kick) { d.OpenByEnemy(); continue; }
+            // a closed door costs him a moment - he kicks it in
+            kicked = body != null && body.Do("Kick", 0.08f, 0.62f);
+            kickDoor = d;
+            kickAt = Time.time + 0.42f;
+            doorUntil = Time.time + 0.85f;
+            agent.isStopped = true;
+            agent.velocity = Vector3.zero;
+            // one long stride at this speed can already be too close
+            float gap = doorHits[i].distance - 0.35f;
+            if (gap < legs - 0.1f) agent.Move(-way * Mathf.Min(0.5f, legs - 0.1f - gap));
+            break;
         }
     }
+    private static readonly RaycastHit[] doorHits = new RaycastHit[12];
 
     // ------------------------------------------------------------------ presence: he never disappears for long
     [Header("Presence (never lost)")]
@@ -1163,6 +1399,7 @@ public class EnemyAI : MonoBehaviour
     {
         if (playerTransform == null || !agent.isOnNavMesh) return false;
         if (IsInBasement(playerTransform.position) && !BasementOpenToHim) { awayTimer = 0f; return false; } // the basement is the player's alone until he escapes it
+        if (mind != null && mind.Backstage) { awayTimer = 0f; return false; }   // he is supposed to be away now
         Vector3 me = transform.position, pl = playerTransform.position;
         float dy = Mathf.Abs(pl.y - me.y);
         float flat = new Vector2(pl.x - me.x, pl.z - me.z).magnitude;
@@ -1228,6 +1465,7 @@ public class EnemyAI : MonoBehaviour
             return true;
         }
 
+        if (dashing) return false;
         if (stalkPauseUntil > 0f)
         {
             // pause just ended
@@ -1242,24 +1480,52 @@ public class EnemyAI : MonoBehaviour
         {
             nextStalkPauseTime = Time.time + Random.Range(20f, 40f);
             stalkPauseUntil = Time.time + Random.Range(2.5f, 4f);
-            if (patrolVoiceLines != null && patrolVoiceLines.Length > 0 && enemyAudioSource != null && Time.time >= voiceMuteUntil)
+            if (Time.time >= voiceMuteUntil)
             {
-                { AudioClip vl = patrolVoiceLines[Random.Range(0, patrolVoiceLines.Length)]; enemyAudioSource.PlayOneShot(vl); Subtitles.ForClip(vl); }
-                nextVoiceTime = Time.time + Random.Range(minVoiceDelay, maxVoiceDelay);
+                // sometimes he puts his hands to his mouth and calls into the dark
+                if (Random.value < 0.5f && enemyAnimator != null)
+                {
+                    enemyAnimator.CrossFadeInFixedTime("Call Out", 0.35f, 0);
+                    stalkPauseUntil = Time.time + 5.6f;
+                    Say(JokerVoice.Line.Search);
+                }
+                else Say(JokerVoice.Line.Chuckle);
+                nextVoiceTime = Time.time + 6f + Random.Range(minVoiceDelay, maxVoiceDelay);
             }
             return true;
         }
         return false;
     }
 
+    private Vector3 runGoal;
+    private float nextPath;
+    private int runFrame = -10;
+    /// <summary>Follows a moving goal. (A new path every single frame made him stutter: the agent never got to full speed.)</summary>
+    public void RunTo(Vector3 goal)
+    {
+        // BUG FIX: did he do something else in between (stroll, search)? Then the path he has is not the one to this goal,
+        // even if the player still stands where he stood before - he used to run on to his old patrol point.
+        bool fresh = Time.frameCount - runFrame > 2;
+        if (!fresh && (agent.pathPending || Time.time < nextPath)) { runFrame = Time.frameCount; return; }
+        runFrame = Time.frameCount;
+        if (!fresh && agent.hasPath && (goal - runGoal).sqrMagnitude < 0.02f) return;
+        runGoal = goal;
+        nextPath = Time.time + 0.06f;
+        agent.SetDestination(goal);
+    }
+
     private void ChaseBehavior()
     {
         float speedNow = chaseSpeed;
         if (Time.time < rageUntil) speedNow *= rageSpeedMultiplier;
-        agent.speed = speedNow;
+        // BURSTS: he does not run evenly - every few seconds he throws himself forward
+        if (Time.time >= nextBurst) { burstUntil = Time.time + Random.Range(1f, 1.5f); nextBurst = burstUntil + Random.Range(1.8f, 3.2f); }
+        if (Time.time < burstUntil) speedNow *= 1.22f;
+        agent.speed = Mathf.Min(speedNow, MaxHuntSpeed);
         // Stop a little in front of the player instead of walking INTO them (the model used to fill the camera)
         agent.stoppingDistance = chaseStandOffDistance;
 
+        if (Savouring) { Savour(); return; }
         // Just spotted the player: stands still and screams first (gives a split second to run)
         if (Time.time < chaseYellUntil && playerTransform != null)
         {
@@ -1272,6 +1538,11 @@ public class EnemyAI : MonoBehaviour
             return;
         }
         HandleFootsteps(0.3f); // Faster footsteps during chase
+        if (Time.time >= nextTaunt)
+        {
+            nextTaunt = Time.time + Random.Range(3.5f, 7f);
+            Say(Random.value < 0.2f ? JokerVoice.Line.Laugh : JokerVoice.Line.Chase);
+        }
 
         if (enemyAudioSource != null && chaseMusic != null && enemyAudioSource.clip != chaseMusic)
         {
@@ -1281,7 +1552,8 @@ public class EnemyAI : MonoBehaviour
 
         // BUG FIX: pehle enemy chhupe hue player ko bhi seedha dhoond kar maar deta tha, aur deewar ke peeche bhi
         // hamesha player ki asal position jaanta tha. Ab sirf tab follow karta hai jab player nazar aa raha ho.
-        bool playerHidden = playerController != null && playerController.isHidden;
+        // (just pulled out of the hiding spot: he is still climbing out, so 'isHidden' does not count)
+        bool playerHidden = playerController != null && playerController.isHidden && Time.time >= pulledOutUntil;
         bool playerVisible = !playerHidden && HasLineOfSightToPlayer();
 
         if (playerVisible)
@@ -1294,12 +1566,39 @@ public class EnemyAI : MonoBehaviour
             lostSightTimer += Time.deltaTime;
         }
 
-        agent.SetDestination(playerVisible ? playerTransform.position : lastKnownPosition);
+        RunTo(playerVisible ? playerTransform.position : lastKnownPosition);
 
         float distanceToPlayer = Vector3.Distance(transform.position, playerTransform.position);
 
         // LUNGE: when the player is close and in view he bursts forward (the player cannot simply jog away)
-        if (playerVisible && distanceToPlayer < 8f) agent.speed = speedNow * lungeSpeedMultiplier;
+        if (playerVisible && distanceToPlayer < 6f) agent.speed = Mathf.Min(speedNow * lungeSpeedMultiplier, MaxHuntSpeed);
+        // a player who stands there is not run over: the last metres he brakes, to have room for the blow
+        if (!Striking && playerVisible && distanceToPlayer < 4.2f && (playerController == null || playerController.GetCurrentSpeed() < 2.8f) && Mathf.Abs(playerTransform.position.y - transform.position.y) < 1f)
+        {
+            float most = Mathf.Lerp(1.6f, MaxHuntSpeed, (distanceToPlayer - BlowDistance) / 2.3f);
+            agent.speed = Mathf.Min(agent.speed, distanceToPlayer < BlowDistance - 0.3f ? 0.05f : most);
+            if (agent.velocity.magnitude > most) agent.velocity = agent.velocity.normalized * most;
+        }
+        // right behind a running player he keeps his pace, breathing down his neck (he used to rush, stop dead and rush again)
+        bool tails = !Striking && playerVisible && distanceToPlayer < 3f && playerController != null && playerController.GetCurrentSpeed() >= 2.8f;
+        agent.stoppingDistance = tails ? 0.3f : chaseStandOffDistance;
+        if (tails)
+        {
+            float pace = Mathf.Max(0.5f, playerController.GetCurrentSpeed() + Mathf.Clamp((distanceToPlayer - 1.2f) * 3.5f, -2.5f, 6f));
+            agent.speed = Mathf.Min(MaxHuntSpeed, pace);
+            if (agent.velocity.magnitude > pace) agent.velocity = agent.velocity.normalized * pace;
+        }
+        // the swing has begun: one last step towards the player, then his feet stay
+        // (an arm's length away: nearer, his coat would fill the whole picture and nobody would see the blow)
+        if (Striking)
+        {
+            Vector3 to = playerTransform.position - transform.position; to.y = 0f;
+            float gap = to.magnitude - BlowDistance;
+            // only the first half second carries him along. Who runs away now has escaped the blow (he does not slide after him in his pose)
+            float carry = Mathf.Lerp(4.5f, 0f, (Time.time - strikeFrom) / 0.5f);
+            agent.speed = Mathf.Clamp(gap * 5f, 0.05f, Mathf.Max(0.05f, carry));
+            agent.velocity = to.normalized * Mathf.Clamp(gap * 7f, -Mathf.Min(1.6f, carry), Mathf.Min(carry, agent.velocity.magnitude + 1f));
+        }
 
         if (playerHidden || distanceToPlayer > detectionRange * 1.6f || lostSightTimer > loseSightTime)
         {
@@ -1324,7 +1623,7 @@ public class EnemyAI : MonoBehaviour
         if (playerVisible && distanceToPlayer <= attackRange && heightDifference <= maxAttackHeightDifference)
         {
             agent.updateRotation = false; // NavMesh ko ghumnay se roko!
-            
+
             // Faza mein/Attack ke doran bilkul player ki taraf rukh kare (Face the player)
             Vector3 direction = (playerTransform.position - transform.position).normalized;
             direction.y = 0; // Sirf Y-axis par ghoomna chahiye (left/right)
@@ -1370,9 +1669,14 @@ public class EnemyAI : MonoBehaviour
         }
     }
 
+    private float nextSearchLine;
+
     private void ResetSearchPlan()
     {
+        nextSearchLine = Time.time + Random.Range(1.5f, 3.5f);
         searchPhase = 0;
+        hideInspected = false;
+        standing = false;
         favouriteChecked = false;
         spotLingerTimer = 0f;
     }
@@ -1385,7 +1689,12 @@ public class EnemyAI : MonoBehaviour
     /// </summary>
     private void SearchBehavior()
     {
-        agent.speed = Mathf.Min(patrolSpeed * 1.15f, MaxPatrolSpeed);   // prowls a little faster than a normal patrol, still a walk
+        agent.speed = CreepSpeed;   // bent forward, faster than his stroll but still a walk
+        if (searchPhase != 3 && Time.time >= nextSearchLine && Time.time >= voiceMuteUntil)
+        {
+            if (nextSearchLine > 0f) Say(JokerVoice.Line.Search);
+            nextSearchLine = Time.time + Random.Range(7f, 12f);
+        }
         HandleFootsteps();
         ResetAudioToAmbient();
 
@@ -1400,6 +1709,18 @@ public class EnemyAI : MonoBehaviour
         if (searchPhase == 0)
         {
             if (!agent.hasPath || Vector3.Distance(agent.destination, lastKnownPosition) > 0.5f) agent.SetDestination(lastKnownPosition);
+            if (arrived && WantsToInspectHiding())
+            {
+                hideInspected = true;
+                searchPhase = 3;
+                inspectTimer = InspectTime;
+                inspectWalk = 8f;
+                Vector3 exit = playerController.HideExitPoint, outDir = exit - playerTransform.position; outDir.y = 0f;
+                bool locker = playerController.HidingIn != null && playerController.HidingIn.kind == HidingSpot.Kind.Locker;
+                Vector3 spot = exit + outDir.normalized * (locker ? 0.45f : 0.8f);
+                agent.SetDestination(NavMesh.SamplePosition(spot, out NavMeshHit ih, 2f, NavMesh.AllAreas) ? ih.position : exit);
+                return;
+            }
             if (arrived)
             {
                 bool checkSpot = hasFavouriteSpot && !favouriteChecked && AggressionLevel >= 4 &&
@@ -1415,6 +1736,8 @@ public class EnemyAI : MonoBehaviour
             }
             return;
         }
+
+        if (searchPhase == 3) { InspectHidingSpot(arrived); return; }
 
         if (searchPhase == 1)
         {
@@ -1432,11 +1755,8 @@ public class EnemyAI : MonoBehaviour
                 if (playerInSpot && AggressionLevel >= 5 && spotLingerTimer < 1.2f)
                 {
                     // He knows this is where the player always hides
-                    agent.isStopped = false;
                     favouriteChecked = true;
-                    playerController.ExitHiding();
-                    lastKnownPosition = playerTransform.position;
-                    BeginChase();
+                    FoundHidingPlayer();
                     return;
                 }
                 if (spotLingerTimer <= 0f)
@@ -1455,6 +1775,7 @@ public class EnemyAI : MonoBehaviour
         {
             currentState = AIState.Patrol;
             sawPlayerHide = false;
+            if (Time.time >= voiceMuteUntil) Say(JokerVoice.Line.Lost);
             GetNewPatrolTarget();
             return;
         }
@@ -1469,11 +1790,229 @@ public class EnemyAI : MonoBehaviour
         }
     }
 
+    private HeadlampController playerLamp;
+
+    // ------------------------------------------------------------------ inspecting the player's hiding spot
+    // He lost the player near a hiding spot: sometimes he comes over and listens. The player survives by holding the
+    // breath (HidingBreath). If he WATCHED the player go in, he does not need to listen (except for struggling players).
+    private const float InspectTime = 4f;
+    private bool hideInspected;
+    private float inspectTimer, inspectWalk, pulledOutUntil;
+
+    /// <summary>He is at (or just reaching) the hiding spot the player is in, listening.</summary>
+    public bool InspectingHiding => currentState == AIState.Search && searchPhase == 3 && playerTransform != null &&
+                                    Vector3.Distance(transform.position, playerTransform.position) < 4.5f && !pulling;
+
+    private bool WantsToInspectHiding()
+    {
+        if (hideInspected || playerController == null || !playerController.isHidden) return false;
+        if (Vector3.Distance(transform.position, playerTransform.position) > 14f) return false;
+        if (Mathf.Abs(transform.position.y - playerTransform.position.y) > 2.8f) return false;
+        if (sawPlayerHide) return true;
+        hideInspected = true;   // one roll per search
+        return Random.value < Mathf.Lerp(0.3f, 0.85f, (AggressionLevel - 1) / 4f);
+    }
+
+    private void InspectHidingSpot(bool arrived)
+    {
+        if (pulling) return;
+        if (playerController == null || !playerController.isHidden) { EndLook(); agent.isStopped = false; searchPhase = 2; return; }
+        HidingSpot spot = playerController.HidingIn;
+        if (!standing)
+        {
+            inspectWalk -= Time.deltaTime;
+            if (inspectWalk <= 0f) { searchPhase = 2; return; }   // cannot get there
+            Vector3 way = playerController.HideExitPoint - transform.position; way.y = 0f;
+            if (!arrived && way.sqrMagnitude > 1.2f) return;
+            if (way.sqrMagnitude > 9f) { searchPhase = 2; return; }   // something is in the way
+            standing = true;
+            agent.isStopped = true;
+            lookStep = 0;
+            inspectLong = spot == null || spot.kind == HidingSpot.Kind.Nook ? InspectTime : 5.8f;
+            inspectTimer = inspectLong;
+            Say(JokerVoice.Line.Hiding, true);
+        }
+        float gone = inspectLong - inspectTimer;
+        Vector3 at = playerTransform.position;
+        if (spot != null && spot.kind == HidingSpot.Kind.Locker)
+        {
+            // he rips the locker next to it open, finds nothing - and then he looks at this one
+            if (lookStep == 0 && gone > 1.3f)
+            {
+                bool rip = spot.neighbour != null && !spot.neighbour.IsOpen && !sawPlayerHide && Random.value < 0.7f;
+                lookStep = rip ? 1 : 3;
+                if (rip && body != null) body.Do("Kick", 0.1f, 0.62f);
+                ripAt = Time.time + 0.42f;
+            }
+            if (lookStep == 1 && Time.time >= ripAt) { lookStep = 2; spot.neighbour.RipOpen(); PlayerFeel.Shake(0.6f); }
+            if (lookStep == 2 && Time.time >= ripAt + 0.9f) lookStep = 3;
+            if (lookStep == 3) { lookStep = 4; if (body != null) body.Do("Peek", 0.3f); }
+            if ((lookStep == 1 || lookStep == 2) && spot.neighbour != null) at = spot.neighbour.GetComponent<Renderer>().bounds.center;
+        }
+        else if (spot != null && spot.kind == HidingSpot.Kind.Low && lookStep == 0 && gone > 1.6f)
+        {
+            // first only his shoes - then he bends down
+            lookStep = 1;
+            if (body != null) body.Do("Squat", 0.5f);
+        }
+        if (lookStep == 1 && spot != null && spot.kind == HidingSpot.Kind.Low)
+        {
+            // his face comes down into the gap, looks along the floor - and in the last moment at the player
+            float down = Mathf.SmoothStep(0f, 1f, (gone - 2.1f) / 1.1f) * Mathf.SmoothStep(0f, 1f, (inspectTimer - 0.15f) / 0.5f);
+            SeeUnder(down, gone > inspectLong - 1.6f ? playerTransform.position + Vector3.down * 0.7f : playerTransform.position + spot.transform.right * Mathf.Sin(gone * 1.9f) * 1.6f + Vector3.down * 0.7f);
+        }
+        Vector3 look = at - transform.position; look.y = 0f;
+        if (look.sqrMagnitude > 0.01f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(look), Time.deltaTime * 4f);
+        inspectTimer -= Time.deltaTime;
+
+        if (sawPlayerHide && AggressionLevel >= 3 && gone > 1.2f) { FoundHidingPlayer(); return; }
+        if (inspectTimer > 0f) return;
+
+        // nothing heard: he leaves
+        EndLook();
+        agent.isStopped = false;
+        sawPlayerHide = false;
+        searchPhase = 2;
+        if (Random.value < 0.5f) PlayLaugh();
+    }
+
+    private int lookStep; private float inspectLong, ripAt; private bool pulling, standing;
+    private void EndLook() { if (lookStep > 0 && body != null) body.Rest(0.3f); lookStep = 0; standing = false; SeeUnder(0f, Vector3.zero); }
+
+    private Transform underLook;
+    private void SeeUnder(float down, Vector3 at)
+    {
+        EnemyHorrorFX fx = GetComponent<EnemyHorrorFX>();
+        if (fx == null || (down <= 0f && underLook == null)) return;
+        if (underLook == null) underLook = new GameObject("Where he looks").transform;
+        underLook.position = at;
+        fx.bend = 74f * down;
+        fx.stareAt = down > 0.05f ? underLook : null;
+        if (down <= 0f) { Destroy(underLook.gameObject); underLook = null; }
+    }
+
+    /// <summary>He found the hidden player: drags him out and the chase is on (with a moment to run).</summary>
+    public void FoundHidingPlayer()
+    {
+        if (pulling || playerController == null || !playerController.isHidden) return;
+        HidingSpot spot = playerController.HidingIn;
+        if (spot != null && spot.kind != HidingSpot.Kind.Nook && isActiveAndEnabled) { StartCoroutine(PullOut(spot)); return; }
+        if (agent.isActiveAndEnabled && agent.isOnNavMesh) agent.isStopped = false;
+        pulledOutUntil = Time.time + 1f;
+        playerController.ExitHiding();
+        PlayerFeel.Shake(0.8f);
+        AfterPull();
+    }
+
+    private void AfterPull()
+    {
+        lastKnownPosition = playerTransform.position;
+        lostSightTimer = 0f;
+        BeginChase(false);
+        nextAttackTime = Time.time + 1.3f;
+    }
+
+    /// <summary>
+    /// The door flies open (or his face comes under the bed) and he is THERE. Then he throws the player out behind himself -
+    /// with bruises, and with a few steps of advantage.
+    /// </summary>
+    private System.Collections.IEnumerator PullOut(HidingSpot spot)
+    {
+        pulling = true;
+        EnemyHorrorFX fx = GetComponent<EnemyHorrorFX>();
+        Transform eye = playerController.GetComponentInChildren<Camera>().transform;
+        Vector3 outward = spot.Outward, exit = spot.ExitPoint.position;
+        bool low = spot.kind == HidingSpot.Kind.Low;
+        if (agent.isActiveAndEnabled && agent.isOnNavMesh) { agent.isStopped = true; agent.updateRotation = false; agent.updatePosition = false; }
+
+        SeeUnder(0f, Vector3.zero);
+        // one step and he stands before it
+        Vector3 from = transform.position, to = exit + outward * (low ? 0.75f : 0.12f); to.y = from.y;
+        Quaternion r0 = transform.rotation, r1 = Quaternion.LookRotation(-outward);
+        spot.TearOpen();
+        PlayerFeel.Sound(Resources.Load<AudioClip>("HorrorAudio/TLC_Sting_02"), 0.85f);
+        PlayerFeel.Shake(0.9f);
+        if (body != null) body.Do(low ? "Squat" : "Mutant Roar", 0.06f, low ? 0f : 0.45f);
+        playerController.HideStare(() => fx != null && fx.faceWeight > 0.5f ? fx.facePoint : transform.position + Vector3.up * 1.5f, 1.2f);
+        for (float t = 0f; t < 0.95f; t += Time.deltaTime)
+        {
+            float k = Mathf.SmoothStep(0f, 1f, t / 0.15f);
+            transform.SetPositionAndRotation(Vector3.Lerp(from, to, k), Quaternion.Slerp(r0, r1, k));
+            if (fx != null)
+            {
+                fx.stareAt = eye;
+                fx.faceWeight = Mathf.SmoothStep(0f, 1f, t / 0.16f);
+                fx.facePoint = low ? new Vector3(exit.x, eye.position.y + 0.18f, exit.z) - outward * 0.02f + Random.insideUnitSphere * 0.008f
+                                   : eye.position + outward * Mathf.Lerp(0.62f, 0.46f, t / 0.95f) + Vector3.up * 0.02f + Random.insideUnitSphere * 0.008f;
+            }
+            yield return null;
+        }
+
+        // out with him
+        if (fx != null) { fx.faceWeight = 0f; fx.stareAt = null; }
+        if (body != null) body.Do("Slam", 0.1f, 0.9f);
+        pulledOutUntil = Time.time + 1.2f;
+        playerController.ThrowOutOfHiding(ThrowPlace(exit, outward));
+        PlayerFeel.Sound(Resources.Load<AudioClip>("HorrorAudio/TLC_DoorPound_01"), 0.8f);
+        PlayerFeel.Shake(0.8f);
+        if (playerStats != null && playerStats.GetHealth() > 30f) playerStats.TakeDamage(14f);
+        yield return new WaitForSeconds(0.75f);
+        if (body != null) body.Rest(0.25f);
+        FreeAfterPull();
+        AfterPull();
+    }
+
+    private void FreeAfterPull()
+    {
+        if (!pulling) return;
+        pulling = false; standing = false;
+        lookStep = 0;
+        if (agent == null || !agent.isActiveAndEnabled) return;
+        agent.Warp(transform.position);
+        agent.updatePosition = true; agent.updateRotation = true;
+        if (agent.isOnNavMesh) agent.isStopped = false;
+    }
+
+    /// <summary>A free place behind the clown, on the same floor - the one with the most room to run on.</summary>
+    private Vector3 ThrowPlace(Vector3 exit, Vector3 outward)
+    {
+        Vector3 best = exit; float most = 0f;
+        foreach (float a in new[] { 35f, -35f, 60f, -60f, 85f, -85f, 0f })
+            foreach (float d in new[] { 2.6f, 2.0f, 1.5f })
+            {
+                Vector3 p = exit + Quaternion.Euler(0f, a, 0f) * outward * d;
+                if (!NavMesh.SamplePosition(p, out NavMeshHit h, 1.2f, NavMesh.AllAreas) || new Vector2(h.position.x - p.x, h.position.z - p.z).magnitude > 0.35f || Mathf.Abs(h.position.y - exit.y) > 1.4f) continue;
+                if (Blocked(Physics.OverlapCapsule(p + Vector3.down * 0.5f, p + Vector3.up * 0.5f, 0.28f, ~0, QueryTriggerInteraction.Ignore))) continue;
+                if (Physics.Raycast(exit, (p - exit).normalized, out RaycastHit w, d, ~0, QueryTriggerInteraction.Ignore) && w.collider.GetComponentInParent<EnemyAI>() == null && w.collider.GetComponentInParent<PlayerController>() == null) continue;
+                Vector3 on = p - exit; on.y = 0f;
+                float free = Physics.SphereCast(p, 0.25f, on.normalized, out RaycastHit o, 8f, ~0, QueryTriggerInteraction.Ignore) ? o.distance : 8f;
+                if (free > most + 0.3f) { most = free; best = p; }
+            }
+        return best;
+    }
+
+    private static bool Blocked(Collider[] hits)
+    {
+        foreach (Collider c in hits) if (c.GetComponentInParent<EnemyAI>() == null && c.GetComponentInParent<PlayerController>() == null) return true;
+        return false;
+    }
+
+    public void PlayLaugh() => Say(JokerVoice.Line.Chuckle, true);
+
+    /// <summary>The death scene takes over: no chase music, no queued swings.</summary>
+    public void BeginKillScene()
+    {
+        ResetAnimTriggers();
+        if (enemyAudioSource != null) { enemyAudioSource.Stop(); enemyAudioSource.clip = null; }
+        if (Voice != null) voice.Hush();
+        ShowShock(false);
+    }
+
     private bool CanSeePlayer()
     {
         if (playerTransform == null) return false;
         if (ignorePlayerTimer > 0) return false; // Ignore player temporally!
-        
+
         if (playerController != null && playerController.isHidden) return false; // Enemy cannot see hidden player
 
         // he "won't" follow into the basement (until his fake-out is over)
@@ -1484,10 +2023,15 @@ public class EnemyAI : MonoBehaviour
         if (heightDiff > 2.8f) return false;
 
         float distanceToPlayer = Vector3.Distance(transform.position, playerTransform.position);
-        if (distanceToPlayer > detectionRange) return false;
+        // DARKNESS HELPS: without the headlamp, and crouched, he notices the player much later
+        bool crouched = playerController != null && playerController.IsCrouching;
+        if (playerLamp == null) playerLamp = playerTransform.GetComponentInChildren<HeadlampController>(true);
+        bool lit = playerLamp != null && playerLamp.IsOn;
+        float seen = (lit ? 1f : 0.72f) * (crouched ? 0.8f : 1f);
+        if (distanceToPlayer > detectionRange * seen) return false;
 
         // right behind / next to him: he feels the player even without looking (needs a clear line, no walls, same floor)
-        if (distanceToPlayer < closeSenseRange && heightDiff < 2.0f && HasLineOfSightToPlayer()) return true;
+        if (distanceToPlayer < closeSenseRange * (crouched ? 0.5f : 1f) && heightDiff < 2.0f && HasLineOfSightToPlayer()) return true;
 
         Vector3 directionToPlayer = (playerTransform.position - transform.position).normalized;
         float angleToPlayer = Vector3.Angle(transform.forward, directionToPlayer);
@@ -1508,19 +2052,21 @@ public class EnemyAI : MonoBehaviour
         if (distance < 0.01f) return true;
 
         Vector3 dir = toPlayer / distance;
-        RaycastHit hit;
-        if (Physics.Raycast(eye, dir, out hit, distance, obstacleMask, QueryTriggerInteraction.Ignore))
+        // Both ways, so one-sided floor/wall MeshColliders block the view from both sides.
+        // BUG FIX: his own body does not count (when he bent forward his own collider blinded him right in front of the player)
+        return !Blocked(eye, dir, distance) && !Blocked(playerEye, -dir, distance);
+    }
+
+    private static readonly RaycastHit[] sightHits = new RaycastHit[16];
+    private bool Blocked(Vector3 from, Vector3 dir, float distance)
+    {
+        int n = Physics.RaycastNonAlloc(from, dir, sightHits, distance, obstacleMask, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
         {
-            if (hit.transform != playerTransform && !hit.transform.IsChildOf(playerTransform))
-                return false;
+            Transform t = sightHits[i].transform;
+            if (!t.IsChildOf(transform) && !t.IsChildOf(playerTransform)) return true;
         }
-        // Reverse raycast as well so one-sided floor/wall MeshColliders block line of sight from both sides
-        if (Physics.Raycast(playerEye, -dir, out hit, distance, obstacleMask, QueryTriggerInteraction.Ignore))
-        {
-            if (hit.transform != transform && !hit.transform.IsChildOf(transform))
-                return false;
-        }
-        return true;
+        return false;
     }
 
     private void AttackPlayer()
@@ -1533,6 +2079,14 @@ public class EnemyAI : MonoBehaviour
         // TWO attacks, picked at random (never the same one three times in a row):
         //  - SLAM : the clown's own overhead slam (long, heavy)
         //  - SWIPE: the zombie claw swipe (fast)
+        // the player is running away: he claws out of his own run, without stopping (JokerRun)
+        if (run == null) run = GetComponent<JokerRun>();
+        if (run != null && agent.velocity.magnitude > 3.5f && playerController != null && playerController.GetCurrentSpeed() > 2.8f && run.Claw())
+        {
+            nextAttackTime = Time.time + attackRate;
+            StartCoroutine(AttackHitRoutine(JokerRun.ClawHit * Mathf.Max(0.5f, attackAnimSpeed), damageAmount * 0.75f));
+            return;
+        }
         bool slam = Random.value < 0.5f;
         if (sameAttackCount >= 2) slam = !lastAttackSlam;
         sameAttackCount = slam == lastAttackSlam ? sameAttackCount + 1 : 1;
@@ -1546,8 +2100,46 @@ public class EnemyAI : MonoBehaviour
 
         float len = slam ? attackAnimLength : SwipeLength;
         float hit = slam ? attackHitDelay : SwipeHitDelay;
+        strikeFrom = Time.time;
+        strikeUntil = Time.time + hit / Mathf.Max(0.5f, attackAnimSpeed) + 0.3f;
         nextAttackTime = Time.time + Mathf.Max(attackRate, len / Mathf.Max(0.5f, attackAnimSpeed));
-        StartCoroutine(AttackHitRoutine(hit));
+        StartCoroutine(AttackHitRoutine(hit, slam ? damageAmount : damageAmount * 0.75f));     // the claws hurt less than the slam
+    }
+
+    private const float BlowDistance = 1.75f;
+    private float strikeUntil = -9f, strikeFrom;
+    private JokerRun run;
+    /// <summary>He is in the middle of a blow: nothing may interrupt it.</summary>
+    public bool Striking => currentState == AIState.Chase && Time.time < strikeUntil;
+    private float nextBurst, burstUntil, savourUntil = -9f;
+    private bool savourShown, mercyDue;
+    private int hitsInARow;
+    private float lastHitAt = -99f;
+    private JokerBody body;
+    private const float SavourTime = 2.6f;
+    /// <summary>He throws himself forward (JokerBody drops him on all fours).</summary>
+    public bool Bursting => currentState == AIState.Chase && Time.time < burstUntil && !Savouring;
+    /// <summary>He has just hurt the player and stands there, laughing.</summary>
+    public bool Savouring => currentState == AIState.Chase && Time.time < savourUntil;
+    private void Savour()
+    {
+        if (agent.isOnNavMesh) { agent.isStopped = true; agent.velocity = Vector3.zero; }
+        if (!savourShown && savourUntil - Time.time < SavourTime - 0.75f)
+        {
+            savourShown = true;
+            if (mercyDue)
+            {
+                mercyDue = false; hitsInARow = 0;
+                if (torment != null && torment.TryMercy()) { savourShown = false; savourUntil = 0f; return; }
+            }
+            if (body != null) body.Joy();
+            Say(Random.value < 0.6f ? JokerVoice.Line.Laugh : JokerVoice.Line.Chase);
+        }
+        if (savourShown && savourUntil - Time.time < 0.12f && body != null) { savourShown = false; savourUntil = 0f; body.Rest(0.15f); }
+        if (playerTransform == null) return;
+        Vector3 d = playerTransform.position - transform.position; d.y = 0f;
+        if (d.sqrMagnitude > 0.01f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(d), Time.deltaTime * 6f);
+        lastKnownPosition = playerTransform.position;
     }
 
     private bool lastAttackSlam;
@@ -1559,7 +2151,7 @@ public class EnemyAI : MonoBehaviour
 
     private bool sawPlayerHide;
 
-    private System.Collections.IEnumerator AttackHitRoutine(float hitDelay)
+    private System.Collections.IEnumerator AttackHitRoutine(float hitDelay, float damage)
     {
         yield return new WaitForSeconds(hitDelay / Mathf.Max(0.5f, attackAnimSpeed));
 
@@ -1572,7 +2164,21 @@ public class EnemyAI : MonoBehaviour
         float height = Mathf.Abs(playerTransform.position.y - transform.position.y);
         if (playerHidden || dist > attackRange * 1.5f || height > maxAttackHeightDifference) yield break; // player stepped away in time
 
-        playerStats.TakeDamage(damageAmount);
+        playerStats.TakeDamage(damage, DamageKind.Clown, transform);
+        if (!playerStats.IsDead())
+        {
+            // twice in a row and the player is still alive: he lets him go this once (JokerTorment.Mercy)
+            hitsInARow = Time.time - lastHitAt < 18f ? hitsInARow + 1 : 1;
+            lastHitAt = Time.time;
+            mercyDue = hitsInARow >= 2 && playerStats.GetHealth() > 15f;
+            // he enjoys it: a moment to get away before he comes again
+            savourUntil = Time.time + SavourTime;
+            savourShown = false;
+            // (out of the run: he comes to a stand, he does not freeze with one leg in the air)
+            if (body != null && enemyAnimator != null && enemyAnimator.GetCurrentAnimatorStateInfo(0).IsName("Run")) { enemyAnimator.speed = 1f; body.Rest(0.35f); }
+            nextAttackTime = Mathf.Max(nextAttackTime, savourUntil + 0.2f);
+            if (playerController != null) playerController.Adrenaline(3.5f);
+        }
         if (playerStats.IsDead() && currentState != AIState.VanishAfterKill)
         {
             StartCoroutine(VanishRoutine());
@@ -1594,10 +2200,10 @@ public class EnemyAI : MonoBehaviour
         {
             agent.isStopped = true;
         }
-        
-        // Stare down at player for 1.5 seconds
-        yield return new WaitForSeconds(1.5f);
-        
+
+        // the death scene uses him; he vanishes when it is over
+        yield return DeathScenes.WaitUntilDone();
+
         // Vanish!
         gameObject.SetActive(false);
     }
@@ -1605,6 +2211,15 @@ public class EnemyAI : MonoBehaviour
     private void GetNewPatrolTarget()
     {
         if (!agent.isOnNavMesh) return;
+        dashing = false;
+        if (mind != null && mind.Choose(out Vector3 chosen, out bool run))
+        {
+            patrolTarget = chosen;
+            dashing = run;
+            agent.isStopped = false;
+            agent.SetDestination(chosen);
+            return;
+        }
 
         Vector3 searchCenter = transform.position;
 
@@ -1619,7 +2234,7 @@ public class EnemyAI : MonoBehaviour
         Vector3 randomDirection = new Vector3(randomCircle.x, 0, randomCircle.y);
         randomDirection += searchCenter;
 
-        
+
         NavMeshHit hit;
         if (!BasementOpenToHim && !IsInBasement(transform.position) && IsInBasement(randomDirection))
             randomDirection.y = transform.position.y;   // the player is in the basement: keep wandering upstairs
@@ -1642,9 +2257,12 @@ public class EnemyAI : MonoBehaviour
         }
     }
     private int patrolRetries;
+    private bool dashing;
+    private bool StoryKeepsHimCalm => Time.time < voiceMuteUntil;
 
     private void HandleFootsteps(float customInterval = -1f)
     {
+        if (Voice != null && voice.steps != null && voice.steps.Length > 0) return;   // EnemyHorrorFX plays them when a foot really lands
         if (agent.velocity.magnitude < 0.1f) return;
 
         stepTimer -= Time.deltaTime;
@@ -1654,7 +2272,8 @@ public class EnemyAI : MonoBehaviour
         {
             if (enemyAudioSource != null && footstepSounds != null && footstepSounds.Length > 0)
             {
-                enemyAudioSource.PlayOneShot(footstepSounds[Random.Range(0, footstepSounds.Length)]);
+                float loud = currentState == AIState.Chase ? 0.9f : 0.6f;
+                enemyAudioSource.PlayOneShot(footstepSounds[Random.Range(0, footstepSounds.Length)], loud);
             }
             stepTimer = currentInterval;
         }
@@ -1701,17 +2320,17 @@ public class EnemyAI : MonoBehaviour
 
     public void ForceAwaken(Vector3 targetLocation)
     {
-        if (currentState == AIState.Tease || currentState == AIState.LeaveTease) 
+        if (currentState == AIState.Tease || currentState == AIState.LeaveTease)
         {
             Debug.Log("Enemy is teasing, ignoring ForceAwaken!");
             return; // Don't interrupt the cinematic tease!
         }
 
         // Don't break a running stun or the ending cinematic either
-        if (currentState == AIState.Stunned || currentState == AIState.CinematicEscape) return;
+        if (currentState == AIState.Stunned || currentState == AIState.CinematicEscape || currentState == AIState.Torment) return;
 
         if (agent == null) agent = GetComponent<NavMeshAgent>();
-        if (agent == null) 
+        if (agent == null)
         {
             Debug.LogError("EnemyAI: NavMeshAgent is missing! Cannot awaken.");
             return;
@@ -1719,13 +2338,17 @@ public class EnemyAI : MonoBehaviour
 
         Debug.Log("EnemyAI: FORCED AWAKEN! Hunting player directly!");
         currentState = AIState.Chase;
-        
-        if (agent.isActiveAndEnabled && agent.isOnNavMesh) 
+        // BUG FIX: he was sent hunting without being told where - he ran to the last place he had seen the player,
+        // or (never seen him) to the middle of the map, and stood there at the main gate
+        lastKnownPosition = playerTransform != null ? playerTransform.position : targetLocation;
+        lostSightTimer = 0f;
+
+        if (agent.isActiveAndEnabled && agent.isOnNavMesh)
         {
             agent.isStopped = false;
             agent.speed = chaseSpeed * 1.2f; // Sprints even faster when awakened!
             rageUntil = Time.time + 6f;
-            
+
             // Agar dushman bohat door hai, to usay thora qareeb teleport kar do taake chase mazedar ho
             if (playerTransform != null && Vector3.Distance(transform.position, playerTransform.position) > 25f)
             {
@@ -1737,7 +2360,7 @@ public class EnemyAI : MonoBehaviour
                 }
             }
         }
-        
+
         // Ensure scary music plays
         if (enemyAudioSource != null && chaseMusic != null)
         {
@@ -1789,7 +2412,7 @@ public class EnemyAI : MonoBehaviour
         teaseTarget = targetToLookAt;
         teaseTimer = teaseDuration;
         teaseLeaveTarget = leaveTarget;
-        
+
         if (agent.isActiveAndEnabled && agent.isOnNavMesh)
         {
             agent.isStopped = true; // Stop moving!
@@ -1800,11 +2423,12 @@ public class EnemyAI : MonoBehaviour
         {
             enemyAnimator.SetTrigger("Tease");
         }
-        
+
         // the tease dialogue ("Peek-a-boo, I finally found you...")
         if (enemyAudioSource != null && teaseVoiceLines != null && teaseVoiceLines.Length > 0 && teaseVoiceLines[0] != null)
         {
-            { enemyAudioSource.PlayOneShot(teaseVoiceLines[0]); Subtitles.ForClip(teaseVoiceLines[0]); }
+            Say(teaseVoiceLines[0]);
+            saidPeekaboo = true;
             Debug.Log("Enemy says his tease line.");
         }
     }
@@ -1828,7 +2452,7 @@ public class EnemyAI : MonoBehaviour
         {
             // Done teasing, go back to normal patrol and ignore player for 1 second so he doesn't instantly insta-kill you, but chases sooner.
             ignorePlayerTimer = 1f; // Pehle 10 seconds tha, ab 1 second kar diya!
-            
+
             if (agent.isActiveAndEnabled && agent.isOnNavMesh)
             {
                 agent.isStopped = false;
@@ -1836,7 +2460,7 @@ public class EnemyAI : MonoBehaviour
                 {
                     NavMeshPath path = new NavMeshPath();
                     agent.CalculatePath(teaseLeaveTarget.position, path);
-                    
+
                     if (path.status == NavMeshPathStatus.PathComplete)
                     {
                         agent.SetDestination(teaseLeaveTarget.position);
@@ -1874,7 +2498,7 @@ public class EnemyAI : MonoBehaviour
             agent.SetDestination(teaseLeaveTarget.position);
             hasSetLeaveDestination = true;
         }
-        
+
         HandleFootsteps();
         ResetAudioToAmbient();
 
@@ -1934,7 +2558,7 @@ public class EnemyAI : MonoBehaviour
             GUILayout.Label("Velocity: " + agent.velocity.magnitude);
             GUILayout.Label("Agent Speed: " + agent.speed);
             GUILayout.Label("Remaining Dist: " + agent.remainingDistance);
-            
+
             if (playerTransform != null)
             {
                 float dist = Vector3.Distance(transform.position, playerTransform.position);
@@ -1942,7 +2566,7 @@ public class EnemyAI : MonoBehaviour
                 float angle = Vector3.Angle(transform.forward, dir);
                 GUILayout.Label($"Dist to Player: {dist:F1} (Range: {detectionRange})");
                 GUILayout.Label($"Angle to Player: {angle:F1} (FOV: {fovAngle})");
-                
+
                 RaycastHit hit;
                 bool hitWall = Physics.Raycast(transform.position + Vector3.up, dir, out hit, dist, obstacleMask);
                 string hitName = hitWall ? hit.transform.name : "None";
@@ -1952,7 +2576,7 @@ public class EnemyAI : MonoBehaviour
             {
                 GUILayout.Label("Player Transform: NULL!");
             }
-            
+
             GUILayout.Label("Ignore Timer: " + ignorePlayerTimer);
 
             if (enemyAnimator != null)

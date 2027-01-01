@@ -28,6 +28,10 @@ public class GrandfatherClockPuzzle : MonoBehaviour, IInteractable
     public GameObject stockRoomKey;
     public GameObject glassPane; // Ghari ka sheesha jo tootega
 
+    [Header("The new works (Tools / Last Corridor / Build the clock)")]
+    public ClockWork work;
+    public ClockFinale finale;
+
     private bool hasPendulum = false;
     private bool isSolved = false;
     /// <summary>Read by the objective / achievement system (GameProgress).</summary>
@@ -51,6 +55,8 @@ public class GrandfatherClockPuzzle : MonoBehaviour, IInteractable
                 PlaceReward();
             }
             UpdateVisualHands();
+            if (work != null) { work.Set(targetHour * 60 + targetMinute); work.Going = true; }
+            if (finale != null) finale.Afterwards();
             return;
         }
 
@@ -59,6 +65,7 @@ public class GrandfatherClockPuzzle : MonoBehaviour, IInteractable
         {
             hasPendulum = true;
             if (pendulumVisual != null) pendulumVisual.SetActive(true);
+            if (work != null) work.Going = true;
         }
         else
         {
@@ -74,11 +81,11 @@ public class GrandfatherClockPuzzle : MonoBehaviour, IInteractable
 
         if (!hasPendulum)
         {
-            return "Missing parts: " + pendulumName + " (Press E to insert)";
+            return GameProgress.InHand(pendulumName) ? "Press E to hang the pendulum in" : "The clock stands still - its pendulum is missing";
         }
         else
         {
-            return "Press E to advance time. Current: " + currentHour.ToString("00") + ":" + currentMinute.ToString("00");
+            return "Press E to turn the hands   " + currentHour.ToString("00") + ":" + currentMinute.ToString("00");
         }
     }
 
@@ -98,6 +105,7 @@ public class GrandfatherClockPuzzle : MonoBehaviour, IInteractable
                 if (SaveManager.instance != null) SaveManager.instance.SetFlag(PendulumFlag);
                 inventory.RemoveItem(pendulumName, false);
                 if (pendulumVisual != null) pendulumVisual.SetActive(true);
+                if (work != null) { work.Going = true; work.Beat(true, 1f); }
             }
             return;
         }
@@ -113,12 +121,13 @@ public class GrandfatherClockPuzzle : MonoBehaviour, IInteractable
 
         UpdateVisualHands();
 
-        if (tickSound != null) AudioSource.PlayClipAtPoint(tickSound, transform.position);
+        if (work != null) work.TurnTo((currentHour % 12) * 60 + currentMinute);
+        else if (tickSound != null) AudioSource.PlayClipAtPoint(tickSound, transform.position);
 
         // 3. Check karo ke time theek set ho gaya hai?
         if (currentHour == targetHour && currentMinute == targetMinute)
         {
-            StartCoroutine(ParanormalShiftSequence());
+            StartCoroutine(finale != null && work != null ? QuarterPastThree() : ParanormalShiftSequence());
         }
     }
 
@@ -134,6 +143,24 @@ public class GrandfatherClockPuzzle : MonoBehaviour, IInteractable
             float minAngle = currentMinute * 6f;
             minuteHandPivot.localEulerAngles = new Vector3(0, 0, minAngle);
         }
+    }
+
+    /// <summary>The scene with the new works; afterwards he comes to look (hide!).</summary>
+    private IEnumerator QuarterPastThree()
+    {
+        isShifting = true;
+        yield return new WaitForSeconds(0.5f);
+        // the key lies there as soon as the glass has fallen: from then on the puzzle counts as solved, whatever happens
+        yield return finale.Play(() =>
+        {
+            if (glassPane != null) glassPane.SetActive(false);
+            PlaceReward();
+            isSolved = true;
+            if (SaveManager.instance != null) SaveManager.instance.SetFlag(DoneFlag);
+        });
+        isShifting = false;
+        yield return new WaitForSeconds(2f);
+        if (stalker != null && officeDoor != null && stalker.isActiveAndEnabled) stalker.ForceInvestigate(officeDoor.position, 15f);
     }
 
     private IEnumerator ParanormalShiftSequence()

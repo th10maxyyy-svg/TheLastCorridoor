@@ -39,6 +39,7 @@ public class Inventory : MonoBehaviour
         grip = GetComponent<HandGrip>();
         if (grip == null) grip = gameObject.AddComponent<HandGrip>();
         grip.Init(anim);
+        if (GetComponent<HeldItemView>() == null) gameObject.AddComponent<HeldItemView>();
 
         if (anim != null && anim.isHuman)
         {
@@ -100,7 +101,7 @@ public class Inventory : MonoBehaviour
     void Update()
     {
         // Drop item on pressing G
-        if (Input.GetKeyDown(KeyCode.G))
+        if (Pad.Down(KeyCode.G))
         {
             if (currentItem == null)
             {
@@ -363,7 +364,7 @@ public class Inventory : MonoBehaviour
         Rigidbody rb = item.GetComponent<Rigidbody>();
         if (rb != null) { rb.isKinematic = true; rb.useGravity = false; }
         sm.OnItemDropped(item);   // saved as lying at its first spot - the reload puts it there
-        ReturnedNote = "The " + GameProgress.DisplayNameOf(item) + " is back where you found it.";
+        ReturnedNote = "The " + GameProgress.Nice(GameProgress.DisplayNameOf(item)) + " is back where you found it.";
     }
 
     public GameObject GetCurrentItem()

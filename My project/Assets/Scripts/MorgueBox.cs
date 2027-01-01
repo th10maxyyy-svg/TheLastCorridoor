@@ -53,7 +53,7 @@ public class MorgueBox : MonoBehaviour, IInteractable
     public string GetInteractPrompt()
     {
         if (isMoving) return "";
-        return isOpen ? "Press E to close drawer" : "Press E to open Morgue Box";
+        return isOpen ? "Press E to close the drawer" : "Press E to open the drawer";
     }
 
     public void Interact(PlayerStats playerStats)

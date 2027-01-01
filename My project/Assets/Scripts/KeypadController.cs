@@ -32,10 +32,12 @@ public class KeypadController : MonoBehaviour, IInteractable
     private float healthWhenOpened;
     private string saveFlag;
 
+    // the name for the save is made BEFORE any door is opened from the save (two keypads sit on the door of a safe and moved with it: after loading they asked for the code again)
+    void Awake() { saveFlag = "Keypad_" + SaveManager.GetSceneObjectId(transform); }
+
     void Start()
     {
         // WORLD STATE: code pehle sahi daala ja chuka hai to keypad dobara na maange
-        saveFlag = "Keypad_" + SaveManager.GetSceneObjectId(transform);
         if (SaveManager.instance != null && SaveManager.instance.HasFlag(saveFlag))
         {
             isUnlocked = true;
@@ -47,8 +49,8 @@ public class KeypadController : MonoBehaviour, IInteractable
 
     public string GetInteractPrompt()
     {
-        if (isUnlocked && !isKeypadOpen) return "Keypad: ACCESS GRANTED";
-        return "Press E to use Keypad";
+        if (isUnlocked && !isKeypadOpen) return "Access granted";
+        return "Press E to enter a code";
     }
 
     public void Interact(PlayerStats playerStats)
@@ -81,6 +83,7 @@ public class KeypadController : MonoBehaviour, IInteractable
         isSuccess = false;
         isError = false;
         ShowUI(true);
+        PlayerFeel.Sound(ProcAudio.PadKey, 0.25f);
     }
 
     private void CloseKeypad()
@@ -115,7 +118,7 @@ public class KeypadController : MonoBehaviour, IInteractable
         }
 
         // Allow exiting with Escape
-        if (Input.GetKeyDown(KeyCode.Escape))
+        if (Pad.Down(KeyCode.Escape))
         {
             CloseKeypad();
             return;
@@ -126,7 +129,7 @@ public class KeypadController : MonoBehaviour, IInteractable
         {
             if (Input.GetKeyDown(KeyCode.Alpha0 + d) || Input.GetKeyDown(KeyCode.Keypad0 + d)) AddDigit(d.ToString());
         }
-        if (Input.GetKeyDown(KeyCode.Backspace) && currentInput.Length > 0 && !isSuccess && !isError) currentInput = currentInput.Substring(0, currentInput.Length - 1);
+        if (Pad.Down(KeyCode.Backspace) && currentInput.Length > 0 && !isSuccess && !isError) currentInput = currentInput.Substring(0, currentInput.Length - 1);
         if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) CheckPasscode();
 
         if (autoCloseTime > 0f && Time.time >= autoCloseTime)
@@ -192,15 +195,15 @@ public class KeypadController : MonoBehaviour, IInteractable
         TLCCanvas ui = TLCCanvas.Instance;
         if (ui == null || ui.keypadDisplay == null) return;
         ui.keypadDisplay.fontSize = CodeLength > 4 ? 30 : 46;   // an 8-digit code must fit the display
-        if (isSuccess) { ui.keypadDisplay.text = "ACCEPTED"; ui.keypadDisplay.color = Color.green; }
-        else if (isError) { ui.keypadDisplay.text = "ERROR"; ui.keypadDisplay.color = Color.red; }
+        if (isSuccess) { ui.keypadDisplay.text = "OPEN"; ui.keypadDisplay.color = new Color(0.45f, 1f, 0.5f); }
+        else if (isError) { ui.keypadDisplay.text = "WRONG"; ui.keypadDisplay.color = new Color(1f, 0.22f, 0.12f); }
         else
         {
             string displayStr = "";
             int len = CodeLength;
             for (int d = 0; d < len; d++) displayStr += (d < currentInput.Length ? currentInput[d].ToString() : "_") + (d < len - 1 ? " " : "");
             ui.keypadDisplay.text = displayStr;
-            ui.keypadDisplay.color = Color.white;
+            ui.keypadDisplay.color = new Color(1f, 0.62f, 0.2f);
         }
     }
 
@@ -216,6 +219,7 @@ public class KeypadController : MonoBehaviour, IInteractable
         if (currentInput.Length < CodeLength)
         {
             currentInput += digit;
+            PlayerFeel.Sound(ProcAudio.PadKey, 0.4f);
         }
     }
 
@@ -227,6 +231,7 @@ public class KeypadController : MonoBehaviour, IInteractable
         {
             isSuccess = true;
             isUnlocked = true;
+            PlayerFeel.Sound(ProcAudio.PadYes, 0.6f);
             messageTimer = 2f;
             if (SaveManager.instance != null) SaveManager.instance.SetFlag(saveFlag);
 
@@ -247,6 +252,7 @@ public class KeypadController : MonoBehaviour, IInteractable
         {
             isError = true;
             messageTimer = 1f;
+            PlayerFeel.Sound(ProcAudio.PadNo, 0.6f);
         }
     }
 }

@@ -312,7 +312,7 @@ public class AcidDrainPuzzle : MonoBehaviour, IInteractable
     public string GetInteractPrompt()
     {
         if (isSolved) return "";
-        return "Press E to Attach Valve";
+        return GameProgress.InHand(requiredValveItem) ? "Press E to fit the valve" : "Acid. The drain has no valve";
     }
 
     public void Interact(PlayerStats playerStats)
@@ -340,7 +340,7 @@ public class AcidDrainPuzzle : MonoBehaviour, IInteractable
         else
         {
             // Agar Valve nahi hai to Hint do
-            InteractionRaycast.Notify(playerStats, "The acid needs to be drained... I need a Valve handle.");
+            InteractionRaycast.Notify(playerStats, "I have to drain the acid first. The valve handle is gone.");
         }
     }
 

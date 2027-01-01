@@ -20,7 +20,8 @@ public class BrokenElevator : MonoBehaviour, IInteractable
     public string GetInteractPrompt()
     {
         // Jab player isay dekhega to yeh text screen par aayega
-        return displayMessage;
+        BigScares.LooksIntoLift(transform);
+        return BigScares.Playing ? "" : "The elevator is dead";
     }
 
     public void Interact(PlayerStats playerStats)

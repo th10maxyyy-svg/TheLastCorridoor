@@ -32,6 +32,23 @@ public class ElectricTrap : MonoBehaviour
         }
     }
 
+    private PlayerController nearPlayer;
+    private Collider trapCollider;
+
+    /// <summary>The closer the player comes to the live barrier, the more he feels it (a warning before it hurts).</summary>
+    private void Update()
+    {
+        if (!isActive) return;
+        if (nearPlayer == null) { nearPlayer = FindAnyObjectByType<PlayerController>(); if (nearPlayer == null) return; }
+        if (trapCollider == null) trapCollider = GetComponent<Collider>();
+        Vector3 p = nearPlayer.transform.position;
+        Vector3 c = trapCollider != null ? trapCollider.bounds.ClosestPoint(p) : transform.position;
+        bool sameFloor = Mathf.Abs(c.y - p.y) < 1.6f;
+        PlayerFeel.SetElectricNear(sameFloor ? Mathf.InverseLerp(3f, 0.6f, Vector3.Distance(c, p)) : 0f);
+    }
+
+    private void OnDisable() { PlayerFeel.SetElectricNear(0f); }
+
     private void OnTriggerEnter(Collider other)
     {
         if (!isActive) return;
@@ -46,9 +63,16 @@ public class ElectricTrap : MonoBehaviour
             PlayerStats stats = other.GetComponent<PlayerStats>();
             if (stats != null)
             {
-                stats.TakeDamage(damageAmount);
+                stats.TakeDamage(damageAmount, DamageKind.Electric, transform);
+
+                // the muscles cramp for a moment, and the crack of the shock can be heard
+                PlayerController pc = other.GetComponent<PlayerController>();
+                if (pc != null) pc.SlowFor(0.4f, 0.9f);
+                EnemyAI enemy = FindAnyObjectByType<EnemyAI>();
+                if (enemy != null) enemy.HearNoise(transform.position, 20f);
+
                 Debug.Log("Player hit by Electric Trap!");
-                
+
                 // Add a small pushback effect so the player knows they hit a barrier
                 CharacterController cc = other.GetComponent<CharacterController>();
                 if (cc != null && cc.enabled)
@@ -81,9 +105,10 @@ public class ElectricTrap : MonoBehaviour
     public void DisableTrap()
     {
         isActive = false;
+        PlayerFeel.SetElectricNear(0f);
 
         if (SaveManager.instance != null && !string.IsNullOrEmpty(saveFlag)) SaveManager.instance.SetFlag(saveFlag);
-        
+
         if (electricSound != null)
         {
             electricSound.Stop();

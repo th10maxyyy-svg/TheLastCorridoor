@@ -6,9 +6,27 @@ public class MainMenuManager : MonoBehaviour
     [Tooltip("Game wale scene ka naam")]
     public string gameSceneName = "neww";
 
+    [Tooltip("Asks before an existing game is thrown away")]
+    public GameObject newGameQuestion;
+
+    /// <summary>START GAME: with an old game on the disk the player is asked first.</summary>
     public void StartGame()
     {
         PlayClickSound();
+        if (newGameQuestion != null && !newGameQuestion.activeSelf && System.IO.File.Exists(SaveManager.SaveFilePath)) { newGameQuestion.SetActive(true); return; }
+        ConfirmNewGame();
+    }
+
+    public void ConfirmNewGame()
+    {
+        if (newGameQuestion != null) newGameQuestion.SetActive(false);
+        if (MenuShow.Instance != null) MenuShow.Instance.Answer(MenuShow.Choice.NewGame, BeginNewGame); else BeginNewGame();
+    }
+
+    public void CancelNewGame() { PlayClickSound(); if (newGameQuestion != null) newGameQuestion.SetActive(false); }
+
+    private void BeginNewGame()
+    {
         IntroState.ResetForNewGame(); // fresh game = intro plays again
 #if UNITY_EDITOR
         // a NEW GAME is a real game: the "unlock all doors" testing switch is turned off
@@ -79,12 +97,24 @@ public class MainMenuManager : MonoBehaviour
         {
             resumeButton.interactable = System.IO.File.Exists(SaveManager.SaveFilePath);
         }
+        if (newGameQuestion != null) newGameQuestion.SetActive(false);
+        UIPolish.Question = newGameQuestion;          // (keyboard and controller walk through its two buttons)
+    }
+
+    void Update()
+    {
+        if (newGameQuestion != null && newGameQuestion.activeSelf && Pad.Down(KeyCode.Escape)) CancelNewGame();
     }
 
     // Ye function Quit button ke liye hai
     public void QuitGame()
     {
         PlayClickSound();
+        if (MenuShow.Instance != null) MenuShow.Instance.Answer(MenuShow.Choice.Quit, Quit); else Quit();
+    }
+
+    private void Quit()
+    {
         Debug.Log("Quit Game command received!");
 #if UNITY_EDITOR
         UnityEditor.EditorApplication.isPlaying = false;   // Application.Quit() does nothing inside the Unity Editor
@@ -103,6 +133,11 @@ public class MainMenuManager : MonoBehaviour
         }
 
         PlayClickSound();
+        if (MenuShow.Instance != null) MenuShow.Instance.Answer(MenuShow.Choice.Resume, Resume); else Resume();
+    }
+
+    private void Resume()
+    {
         Debug.Log("Resume Game command received! Loading last save...");
 
         // BUG FIX: Resume par intro cinematic / projector video dobara nahi chalna chahiye
@@ -110,7 +145,11 @@ public class MainMenuManager : MonoBehaviour
         EnemyRestore.RestoreOnNextLoad = true; // FR_40: the enemy comes back where he was at the last checkpoint
 
         // Make sure the save is (re)read from disk
-        if (SaveManager.instance != null) SaveManager.instance.LoadGame();
+        if (SaveManager.instance != null)
+        {
+            SaveManager.instance.LoadGame();
+            if (!SaveManager.instance.HasPlayerPosition) IntroState.skipIntro = false;      // he left during the film: it starts again
+        }
 
         SceneLoader.Load(gameSceneName);
     }
@@ -119,6 +158,8 @@ public class MainMenuManager : MonoBehaviour
     public void OpenLoadGame() { PlayClickSound(); GameUI.OpenFromMenu(0); }
     public void OpenAchievements() { PlayClickSound(); GameUI.OpenFromMenu(1); }
     public void OpenOptions() { PlayClickSound(); GameUI.OpenFromMenu(2); }
+
+    public void OpenCredits() { PlayClickSound(); CreditsRoll.Play(null); }
 
     // Ye function Settings kholne ke liye hai
     public void OpenSettings()

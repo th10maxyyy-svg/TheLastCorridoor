@@ -11,7 +11,12 @@ public static class SceneLoader
     public static readonly string[] Tips =
     {
         "He cannot see you in a hiding spot - unless he watched you get in.",
-        "Running drains your stamina. Walk when he is far away, and he hears you less.",
+        "When he comes to listen at your hiding spot, hold SPACE and do not breathe.",
+        "Hold Q while you run to see how close he is.",
+        "Lockers, beds, tables: many things in this house can hide you.",
+        "A tin can on the floor is a bell for him. Do not kick it.",
+        "Broken glass cuts and gives you away. Crouch (CTRL) to step over it.",
+        "Running drains your stamina, and he hears it through the walls. Walk when he is near.",
         "Read every note. Codes and clues are hidden in them - TAB opens your journal.",
         "Medkits give back health. Save them for when it really hurts.",
         "Every key opens the next room. Lost? Check the MAP in your journal (TAB).",
@@ -29,5 +34,5 @@ public static class SceneLoader
     public static void Load(string sceneName) { SceneLoaderRunner.Begin(sceneName, -1); }
     public static void Load(int buildIndex) { SceneLoaderRunner.Begin(null, buildIndex); }
 
-    public static string RandomTip() { return Tips[Random.Range(0, Tips.Length)]; }
+    public static string RandomTip() { return Pad.Say(Tips[Random.Range(0, Tips.Length)]); }
 }

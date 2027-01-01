@@ -8,9 +8,18 @@ public class VideoPlaylist : MonoBehaviour
     public VideoClip[] videos; // Put all 3 videos here in the Inspector
     public UnityEvent onPlaylistFinished;
 
+    [Header("Which part of every video is shown (seconds, same order as the videos)")]
+    [Tooltip("Where the reel starts")]
+    public float[] startAt;
+    [Tooltip("How long it runs. 0 = to its end")]
+    public float[] runFor;
+    [Tooltip("The projector room: the light between two films, the clown next to the screen")]
+    public TheatreFilm theatre;
+    /// <summary>The player pressed the skip key.</summary>
+    public bool Skipped { get; private set; }
+    private bool changing;
+
     [Header("Safety")]
-    [Tooltip("Player is key se intro video skip kar sakta hai")]
-    public KeyCode skipKey = KeyCode.Space;
     [Tooltip("Agar video kisi wajah se khatam hone ka signal na de (codec error waghera) to itne extra seconds baad khud aagay barh jao")]
     public float safetyExtraSeconds = 10f;
 
@@ -18,6 +27,9 @@ public class VideoPlaylist : MonoBehaviour
     private int currentVideoIndex = 0;
     private bool finished = false;
     private float safetyDeadline = -1f;
+    private long lastFrame = -1;
+    private float lastMove;
+    private const float Stuck = 4f;      // a film that does not move for so long will never run on this PC
 
     void Awake()
     {
@@ -25,8 +37,8 @@ public class VideoPlaylist : MonoBehaviour
         if (IntroState.skipIntro)
         {
             VideoPlayer vp = GetComponent<VideoPlayer>();
-            if (vp != null) { vp.playOnAwake = false; vp.Stop(); }
-            gameObject.SetActive(false);
+            if (vp != null) { vp.playOnAwake = false; vp.Stop(); vp.enabled = false; }
+            enabled = false;      // BUG FIX: the whole screen (this object) was switched off - after a death the film room had no screen any more
         }
     }
 
@@ -48,9 +60,9 @@ public class VideoPlaylist : MonoBehaviour
         videoPlayer.errorReceived += OnVideoError;
 
         float totalLength = 0f;
-        foreach (VideoClip clip in videos)
+        for (int i = 0; i < videos.Length; i++)
         {
-            if (clip != null) totalLength += (float)clip.length;
+            if (videos[i] != null) totalLength += Length(i) + 2f;
         }
         safetyDeadline = Time.time + totalLength + safetyExtraSeconds;
 
@@ -62,9 +74,16 @@ public class VideoPlaylist : MonoBehaviour
     {
         if (finished || safetyDeadline < 0f) return;
 
-        if (Input.GetKeyDown(skipKey))
+        if (FilmSkip.Ask())
         {
+            Skipped = true;
             Finish(true);
+        }
+        else if (!changing && videoPlayer.isPlaying && videoPlayer.time > StartOf(currentVideoIndex) + Length(currentVideoIndex) - TheatreFilm.Melt) PlayNextVideo(videoPlayer);
+        else if (!changing && !Moves())
+        {
+            Debug.LogWarning("VideoPlaylist: film " + currentVideoIndex + " does not run on this PC - going on with the next one.");
+            PlayNextVideo(videoPlayer);
         }
         else if (Time.time > safetyDeadline)
         {
@@ -73,13 +92,11 @@ public class VideoPlaylist : MonoBehaviour
         }
     }
 
-    /// <summary>"Press SPACE to skip": a real object on the TLC_UI canvas (IntroSkipHint).</summary>
-    void LateUpdate()
+    private bool Moves()
     {
-        bool show = !finished && safetyDeadline >= 0f;
-        TLCCanvas ui = show ? TLCCanvas.Ensure() : TLCCanvas.Instance;
-        if (ui == null || ui.introSkipHint == null) return;
-        TLCCanvas.SetText(ui.introSkipHint, show ? "Press " + skipKey.ToString().ToUpper() + " to skip" : "");
+        long f = videoPlayer.frame;
+        if (f != lastFrame) { lastFrame = f; lastMove = Time.time; }
+        return Time.time - lastMove < Stuck;
     }
 
     private void OnVideoError(VideoPlayer vp, string message)
@@ -96,8 +113,40 @@ public class VideoPlaylist : MonoBehaviour
             PlayNextVideo(videoPlayer); // skip empty slots
             return;
         }
+        StartCoroutine(ChangeReel(index));
+    }
+
+    private float StartOf(int i) => startAt != null && i < startAt.Length ? startAt[i] : 0f;
+    private float Length(int i)
+    {
+        float all = videos[i] != null ? (float)videos[i].length - StartOf(i) : 0f;
+        return runFor != null && i < runFor.Length && runFor[i] > 0f ? Mathf.Min(all, runFor[i]) : all;
+    }
+
+    /// <summary>The picture melts into the light of the lamp, the next film comes out of it.</summary>
+    private System.Collections.IEnumerator ChangeReel(int index)
+    {
+        changing = true;
+        if (theatre != null)
+        {
+            theatre.Leader(1f);
+            if (index > 0) yield return new WaitForSeconds(TheatreFilm.Melt + 0.05f);
+            if (index == 1) theatre.SomebodyIsThere();      // now that it is dark ...
+            else if (index > 1) theatre.NobodyIsThere();
+        }
+        videoPlayer.Stop();
         videoPlayer.clip = videos[index];
+        videoPlayer.Prepare();
+        float t = 0f;
+        while (t < 0.5f || (!videoPlayer.isPrepared && t < 5f)) { t += Time.deltaTime; yield return null; }
+        if (finished) yield break;
+        if (StartOf(index) > 0f && videoPlayer.canSetTime) videoPlayer.time = StartOf(index);
         videoPlayer.Play();
+        yield return new WaitForSeconds(0.25f);
+        if (finished) yield break;
+        if (theatre != null) theatre.Leader(0f);
+        lastMove = Time.time;
+        changing = false;
     }
 
     void PlayNextVideo(VideoPlayer vp)

@@ -92,7 +92,7 @@ public class IntroSequence : MonoBehaviour
         // the first frames of a scene can take seconds (loading, play-mode start): never count more than 0.05 s per frame
         t += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
 
-        if (allowSkip && skipT < 0f && t > 1.0f && (Input.anyKeyDown || Input.GetMouseButtonDown(0)))
+        if (allowSkip && skipT < 0f && t > 1.0f && Pad.AnyDown)
         {
             skipT = t;
             Debug.Log("Intro: skipped by the player at " + t.ToString("0.0") + " s");

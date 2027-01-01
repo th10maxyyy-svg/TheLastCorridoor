@@ -13,7 +13,82 @@ public class JokerPhantom : MonoBehaviour
     public enum Kind { Lunge, Behind, Far }
 
     private Animator anim;
+    private JokerFeet feet;
     private Renderer[] rends;
+    private Transform head, waist, chest;
+    private float seed;
+    private Light glow;
+
+    // ------------------------------------------------------------------ used by BigScares
+    /// <summary>Degrees he bends forward.</summary>
+    [System.NonSerialized] public float Bend;
+    /// <summary>His face is held exactly here (0 = off). For the jumpscares.</summary>
+    [System.NonSerialized] public Vector3 FacePoint;
+    [System.NonSerialized] public float FaceWeight;
+    /// <summary>A scene poses him itself, after everything else (arms, head...). Only his light stays automatic.</summary>
+    [System.NonSerialized] public System.Action Own;
+    public Animator Body => anim;
+    public JokerFeet Feet => feet;
+    public Light Glow => glow;
+    /// <summary>Runs Own as the last one of the frame.</summary>
+    [DefaultExecutionOrder(175)] private class Last : MonoBehaviour { public JokerPhantom of; void LateUpdate() { if (of != null) of.Own?.Invoke(); } }
+    public Vector3 Head => head != null ? head.position + Vector3.up * 0.05f : transform.position + Vector3.up * 1.6f;
+    public void Stand(Vector3 at, Vector3 lookAt) { transform.position = at; Speed(0f); FaceTo(lookAt, 1000f); }
+    public void FaceTo(Vector3 p, float speed)
+    {
+        Vector3 d = Vector3.ProjectOnPlane(p - transform.position, Vector3.up);
+        if (d.sqrMagnitude > 0.001f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(d), Mathf.Clamp01(Time.deltaTime * speed));
+    }
+    public void Pose(string state, float fade, float offset) { if (anim != null) anim.CrossFadeInFixedTime(state, fade, 0, offset); }
+
+    /// <summary>He speaks himself: voice from his mouth, lips that fit. (Without this he is silent.)</summary>
+    public JokerVoice Speaks(JokerVoice real)
+    {
+        if (real == null) return null;
+        gameObject.SetActive(false);
+        JokerVoice v = gameObject.AddComponent<JokerVoice>();
+        AudioSource m = new GameObject("Mouth").AddComponent<AudioSource>();
+        m.transform.SetParent(transform, false); m.transform.localPosition = Vector3.up * 1.6f;
+        m.playOnAwake = false; m.spatialBlend = 1f; m.dopplerLevel = 0f; m.priority = 4; m.rolloffMode = AudioRolloffMode.Linear; m.minDistance = 2.2f; m.maxDistance = 30f;
+        v.mouth = m; v.groups = real.groups; v.steps = real.steps; v.walls = real.walls;
+        gameObject.SetActive(true);
+        JokerFace f = GetComponent<JokerFace>(); if (f != null) f.Follow(v);
+        return v;
+    }
+
+    void LateUpdate()
+    {
+        if (head == null) return;
+        if (feet != null) feet.hold = FaceWeight > 0.01f;
+        if (Own == null && Bend > 0.1f && waist != null)
+        {
+            Quaternion b = Quaternion.AngleAxis(Bend * 0.5f, transform.right);
+            waist.rotation = b * waist.rotation;
+            if (chest != null) chest.rotation = b * chest.rotation;
+            head.rotation = Quaternion.AngleAxis(-Bend * 0.9f, transform.right) * head.rotation;
+        }
+        // the same weak light on his face as the real one (EnemyHorrorFX.FaceLight)
+        if (glow == null)
+        {
+            glow = new GameObject("Face Light").AddComponent<Light>();
+            glow.transform.SetParent(transform, false);
+            glow.type = LightType.Point; glow.range = 2.4f; glow.shadows = LightShadows.None; glow.color = new Color(0.86f, 0.92f, 0.95f);
+        }
+        float far = Camera.main != null ? Vector3.Distance(Camera.main.transform.position, head.position) : 0f;
+        glow.intensity = PlayerFeel.IsBlackout ? 0f : 0.46f * Mathf.Clamp01((8f - far) / 4f);
+        glow.transform.position = head.position + transform.forward * 0.72f - Vector3.up * 0.36f + transform.right * 0.3f;
+        if (FaceWeight > 0f && Camera.main != null) EnemyHorrorFX.FootLight(glow, Camera.main.transform, FaceWeight);
+        if (Own != null) return;
+        // he always looks at the player
+        if (Camera.main != null)
+        {
+            Vector3 want = Vector3.RotateTowards(transform.forward, (Camera.main.transform.position - head.position).normalized, 1.2f, 0f);
+            head.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(head.forward, want), 0.92f) * head.rotation;
+        }
+        // the crooked head of the real one
+        head.rotation = Quaternion.AngleAxis(16f * Mathf.Sin(seed) + 5f * Mathf.Sin(Time.time * 1.7f + seed), transform.forward) * head.rotation;
+        if (FaceWeight > 0f) EnemyHorrorFX.PinFace(anim, head, FacePoint, FaceWeight);
+    }
 
     /// <summary>Makes the phantom (or returns null if there is no clown model to copy).</summary>
     public static JokerPhantom Create(GameObject fallbackPrefab)
@@ -38,6 +113,10 @@ public class JokerPhantom : MonoBehaviour
         foreach (UnityEngine.AI.NavMeshAgent a in g.GetComponentsInChildren<UnityEngine.AI.NavMeshAgent>(true)) if (CanRemove(a)) DestroyImmediate(a);
         foreach (Collider c in g.GetComponentsInChildren<Collider>(true)) DestroyImmediate(c);
         foreach (Rigidbody r in g.GetComponentsInChildren<Rigidbody>(true)) DestroyImmediate(r);
+        // (filters first: a filter needs its AudioSource)
+        foreach (AudioLowPassFilter f in g.GetComponentsInChildren<AudioLowPassFilter>(true)) DestroyImmediate(f);
+        foreach (AudioHighPassFilter f in g.GetComponentsInChildren<AudioHighPassFilter>(true)) DestroyImmediate(f);
+        foreach (AudioReverbFilter f in g.GetComponentsInChildren<AudioReverbFilter>(true)) DestroyImmediate(f);
         foreach (AudioSource s in g.GetComponentsInChildren<AudioSource>(true)) DestroyImmediate(s);
         foreach (Light l in g.GetComponentsInChildren<Light>(true)) DestroyImmediate(l);
         g.transform.SetParent(null, true);
@@ -45,8 +124,22 @@ public class JokerPhantom : MonoBehaviour
         g.SetActive(true);
 
         JokerPhantom p = g.AddComponent<JokerPhantom>();
-        p.anim = g.GetComponentInChildren<Animator>();
+        g.AddComponent<Last>().of = p;
+        // the Animator of the MODEL (the root object has an empty one of its own)
+        foreach (Animator a in g.GetComponentsInChildren<Animator>(true)) if (p.anim == null || (a.isHuman && !p.anim.isHuman) || (a.runtimeAnimatorController != null && p.anim.runtimeAnimatorController == null)) p.anim = a;
         if (p.anim != null) { p.anim.applyRootMotion = false; p.anim.cullingMode = AnimatorCullingMode.AlwaysAnimate; }
+        if (p.anim != null && p.anim.isHuman)
+        {
+            p.head = p.anim.GetBoneTransform(HumanBodyBones.Head);
+            p.waist = p.anim.GetBoneTransform(HumanBodyBones.Spine);
+            p.chest = p.anim.GetBoneTransform(HumanBodyBones.Chest);
+        }
+        // The real one's transform is one metre above the floor (NavMeshAgent.baseOffset), this one's is AT the floor.
+        // (Without this he stood in the ground up to his neck and nobody ever saw him.)
+        UnityEngine.AI.NavMeshAgent walker = enemy != null ? enemy.GetComponent<UnityEngine.AI.NavMeshAgent>() : null;
+        if (walker != null && p.anim != null && p.anim.transform != g.transform) p.anim.transform.localPosition += Vector3.up * walker.baseOffset;
+        if (p.anim != null && p.anim.isHuman) { p.feet = JokerFeet.On(g, p.anim); g.AddComponent<JokerFace>(); }
+        p.seed = Random.Range(0.8f, 2.3f) * (Random.value < 0.5f ? -1f : 1f);
         p.rends = g.GetComponentsInChildren<Renderer>(true);
         bool anyOn = false; foreach (Renderer r in p.rends) if (r.enabled) anyOn = true;
         if (!anyOn) foreach (Renderer r in p.rends) r.enabled = true;   // the real clown was hidden at that moment
@@ -54,6 +147,20 @@ public class JokerPhantom : MonoBehaviour
         foreach (Renderer r in p.rends) if (r.enabled) on.Add(r);
         p.rends = on.ToArray();
         return p;
+    }
+
+    /// <summary>
+    /// His arms often reach out of the box that Unity keeps around a body. When only a hand was in the picture, nothing was drawn at all.
+    /// A bigger box costs nothing.
+    /// </summary>
+    public static void Roomy(GameObject g)
+    {
+        foreach (SkinnedMeshRenderer r in g.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        {
+            Transform t = r.rootBone != null ? r.rootBone : r.transform;
+            Bounds b = r.localBounds; b.Expand(1.5f / Mathf.Max(0.0001f, Mathf.Abs(t.lossyScale.x)));
+            r.localBounds = b;
+        }
     }
 
     /// <summary>No other component on the object says it needs this one.</summary>
@@ -135,8 +242,9 @@ public class JokerPhantom : MonoBehaviour
     private IEnumerator Act(Kind kind, Camera cam, AudioClip extra)
     {
         Transform ct = cam.transform;
-        AudioClip laugh = Resources.Load<AudioClip>("HorrorAudio/joker-2008-laugh");
-        AudioClip shriek = Resources.Load<AudioClip>("HorrorAudio/Joker_BurnShriek");
+        JokerVoice v = FindAnyObjectByType<JokerVoice>(FindObjectsInactive.Include);
+        AudioClip laugh = v != null ? v.Named("Joker_Laugh_03") : null;
+        AudioClip shriek = v != null && v.Named("Joker_Scare_01b") != null ? v.Named("Joker_Scare_01b") : Resources.Load<AudioClip>("HorrorAudio/Joker_BurnShriek");
         AudioClip hiss = Resources.Load<AudioClip>("HorrorAudio/Joker_FleeHiss");
         Speed(0f);
 

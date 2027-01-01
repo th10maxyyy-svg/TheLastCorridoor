@@ -45,8 +45,8 @@ public class MicrowavePuzzle : MonoBehaviour, IInteractable
     public string GetInteractPrompt()
     {
         if (isPuzzleCompleted) return "";
-        if (isMicrowaveRunning) return "Microwave is running...";
-        return "Press E to Use Microwave";
+        if (isMicrowaveRunning) return "The microwave is running";
+        return GameProgress.InHand(requiredItemName) ? "Press E to put the ice in" : "Press E to use the microwave";
     }
 
     public void Interact(PlayerStats playerStats)

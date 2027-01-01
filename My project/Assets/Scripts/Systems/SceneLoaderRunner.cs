@@ -3,7 +3,10 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-/// <summary>Runs the loading screen for SceneLoader (lives across scene loads while loading, then removes itself).</summary>
+/// <summary>
+/// Runs the loading screen for SceneLoader (lives across scene loads while loading, then removes itself).
+/// A corridor far away. Each time the lamp fails he stands a little closer (Resources/Loading/1, 2, 3).
+/// </summary>
 public class SceneLoaderRunner : MonoBehaviour
 {
     public static bool Busy { get; private set; }
@@ -13,7 +16,12 @@ public class SceneLoaderRunner : MonoBehaviour
     private static void ResetStatics() { Busy = false; current = null; }
 
     private CanvasGroup group;
-    private Text dots;
+    private Text title;
+    private RectTransform fill;
+    private RawImage picture;
+    private readonly Texture[] steps = new Texture[3];
+    private int shown = -1;
+    private float progress, shownAt, darkUntil;
 
     public static void Begin(string sceneName, int index)
     {
@@ -39,35 +47,49 @@ public class SceneLoaderRunner : MonoBehaviour
         group = gameObject.AddComponent<CanvasGroup>();
 
         Image bg = Make<Image>("Black", transform);
-        bg.color = new Color(0.01f, 0.005f, 0.005f, 1f);
+        bg.color = Color.black;
         Stretch(bg.rectTransform);
 
-        Font f = Resources.Load<Font>("Intro/Oswald");
-        if (f == null) f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        for (int i = 0; i < steps.Length; i++) steps[i] = Resources.Load<Texture>("Loading/" + (i + 1));
+        picture = Make<RawImage>("Corridor", transform);
+        picture.color = Color.black;
+        RectTransform pr = picture.rectTransform;                         // always fills the height, also on narrow screens
+        pr.anchorMin = pr.anchorMax = pr.pivot = new Vector2(0.5f, 0.5f);
+        pr.sizeDelta = new Vector2(1920f, 1080f);
 
-        Text title = Make<Text>("Loading", transform);
-        title.font = f; title.fontSize = 44; title.color = new Color(0.7f, 0.12f, 0.08f); title.alignment = TextAnchor.LowerLeft;
-        title.text = "LOADING";
-        Place(title.rectTransform, 90f, 150f, 600f, 60f);
-        dots = Make<Text>("Dots", transform);
-        dots.font = f; dots.fontSize = 44; dots.color = title.color; dots.alignment = TextAnchor.LowerLeft;
-        Place(dots.rectTransform, 280f, 150f, 200f, 60f);
+        Image shade = Make<Image>("Shade", transform);
+        shade.sprite = Resources.Load<Sprite>("UI/Side_Shade");
+        shade.color = new Color(0f, 0f, 0f, shade.sprite != null ? 0.92f : 0f);
+        shade.rectTransform.anchorMin = shade.rectTransform.anchorMax = new Vector2(0.5f, 0f);
+        shade.rectTransform.sizeDelta = new Vector2(460f, 4000f);         // the side shade, turned to the bottom
+        shade.rectTransform.anchoredPosition = new Vector2(0f, 230f);
+        shade.rectTransform.localEulerAngles = new Vector3(0f, 0f, -90f);
 
-        Image line = Make<Image>("Line", transform);
-        line.color = new Color(0.5f, 0.1f, 0.06f, 0.8f);
-        Place(line.rectTransform, 90f, 138f, 900f, 2f);
+        Font f = UIPolish.Heading;
+        title = Make<Text>("Loading", transform);
+        title.font = f; title.fontSize = 22; title.alignment = TextAnchor.LowerLeft; title.text = "LOADING";
+        title.verticalOverflow = VerticalWrapMode.Overflow;
+        Place(title.rectTransform, 92f, 132f, 600f, 34f);
 
         Text tip = Make<Text>("Tip", transform);
-        tip.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        tip.fontSize = 26; tip.color = new Color(0.86f, 0.82f, 0.76f); tip.alignment = TextAnchor.UpperLeft;
-        tip.text = "TIP:  " + SceneLoader.RandomTip();
-        tip.horizontalOverflow = HorizontalWrapMode.Wrap;
-        Place(tip.rectTransform, 90f, 60f, 1500f, 70f);
+        tip.font = f; tip.fontSize = 32; tip.color = TLCUIFactory.Bone; tip.alignment = TextAnchor.LowerLeft;
+        tip.text = SceneLoader.RandomTip();
+        tip.horizontalOverflow = HorizontalWrapMode.Wrap; tip.verticalOverflow = VerticalWrapMode.Overflow;
+        Place(tip.rectTransform, 90f, 82f, 1600f, 48f);
+
+        Image line = Make<Image>("Line", transform);
+        line.color = new Color(1f, 1f, 1f, 0.14f);
+        Place(line.rectTransform, 92f, 66f, 900f, 2f);
+        Image bar = Make<Image>("Progress", transform);
+        bar.color = TLCUIFactory.Blood;
+        fill = bar.rectTransform;
+        Place(fill, 92f, 66f, 0f, 2f);
+        shownAt = Time.unscaledTime;
+        Animate();
     }
 
     private IEnumerator Run(string sceneName, int index)
     {
-        float shownAt = Time.unscaledTime;
         // the old scene is frozen and silent behind the loading screen (nothing can happen to the player meanwhile)
         Time.timeScale = 0f;
         AudioListener.pause = true;
@@ -83,19 +105,35 @@ public class SceneLoaderRunner : MonoBehaviour
         else
         {
             op.allowSceneActivation = false;
-            while (op.progress < 0.9f || Time.unscaledTime - shownAt < 1.4f)
+            bool warm = false;
+            while (op.progress < 0.9f || Time.unscaledTime - shownAt < 2.6f || !warm)
             {
+                warm = ShaderWarm.Step();          // the graphics card gets to know everything it will have to draw
+                progress = Mathf.Min(op.progress, (Time.unscaledTime - shownAt) / 2.6f, 0.4f + 0.6f * ShaderWarm.Done);
                 Animate();
                 yield return null;
             }
             Time.timeScale = 1f;
             AudioListener.pause = false;
+            progress = 1f;
             op.allowSceneActivation = true;
             while (!op.isDone) { Animate(); yield return null; }
         }
 
         // let the new scene settle (restore the world, place the player) behind the black screen, then fade out
         for (int i = 0; i < 3; i++) yield return null;
+        // his lamp goes out first: the picture must be gone before the new scene shows through (otherwise he is seen twice)
+        Image night = Make<Image>("Night", transform);
+        night.color = Color.clear;
+        Stretch(night.rectTransform);
+        for (float t = 0f; t < 0.34f; t += Mathf.Min(0.05f, Time.unscaledDeltaTime))
+        {
+            Animate();
+            night.color = new Color(0f, 0f, 0f, Mathf.SmoothStep(0f, 1f, t / 0.28f));
+            yield return null;
+        }
+        night.color = Color.black;
+        foreach (Transform layer in transform) if (layer != night.transform) layer.gameObject.SetActive(false);   // (they would shine through while the whole group fades)
         for (float t = 0f; t < 0.6f; t += Time.unscaledDeltaTime)
         {
             group.alpha = 1f - t / 0.6f;
@@ -108,7 +146,19 @@ public class SceneLoaderRunner : MonoBehaviour
 
     private void Animate()
     {
-        if (dots != null) dots.text = new string('.', 1 + (int)(Time.unscaledTime * 2.5f) % 3);
+        float now = Time.unscaledTime, age = now - shownAt;
+        if (fill != null) fill.sizeDelta = new Vector2(Mathf.MoveTowards(fill.sizeDelta.x, 900f * Mathf.Clamp01(progress), Time.unscaledDeltaTime * 1400f), 2f);
+        if (title != null) { Color c = TLCUIFactory.Dim; c.a = 0.55f + 0.45f * Mathf.PerlinNoise(now * 1.7f, 0.3f); title.color = c; }
+        if (picture == null) return;
+        // the lamp fails for a moment ... and he has come closer
+        int want = age < 1.15f ? 0 : age < 2.1f ? 1 : 2;
+        if (want != shown && steps[want] != null)
+        {
+            if (shown >= 0) darkUntil = now + 0.16f;
+            shown = want; picture.texture = steps[want];
+        }
+        float light = now < darkUntil || shown < 0 ? 0f : Mathf.Clamp01(age * 1.6f) * (Mathf.PerlinNoise(now * 9f, 7f) < 0.24f ? 0.62f : 1f);
+        picture.color = new Color(light, light, light, 1f);
     }
 
     private static T Make<T>(string name, Transform parent) where T : Component

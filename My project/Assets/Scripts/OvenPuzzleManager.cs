@@ -21,6 +21,8 @@ public class OvenPuzzleManager : MonoBehaviour
     public AudioClip ovenBurstSound;
     public ParticleSystem fireBurstParticle;
 
+    [Tooltip("The iron ovens and what they do to the player")] public OvenFinale horror;
+
     [Header("Events")]
     public UnityEvent onPuzzleSolved;
 
@@ -41,15 +43,30 @@ public class OvenPuzzleManager : MonoBehaviour
             if (oven2 != null) oven2.LockDial();
             if (oven3 != null) oven3.LockDial();
             if (classroomKey != null) classroomKey.SetActive(true);
+            if (horror != null) horror.Afterwards();
             return;
         }
         
         if (classroomKey != null) classroomKey.SetActive(false); // Hide the key initially
     }
 
+    /// <summary>With the iron ovens the needle has to arrive first - and each right oven gives its own sign.</summary>
+    private bool Right(OvenDial d, int target) => d != null && d.oven != null && d.GetCurrentTemp() == target && d.oven.Settled;
+    private int stage;
+    private float nextSign;
+
+    void Update()
+    {
+        if (isSolved || horror == null || Time.time < nextSign) return;
+        bool one = Right(oven1, targetTemp1), two = Right(oven2, targetTemp2);
+        if (stage < 1 && one) { stage = 1; nextSign = Time.time + 5f; horror.Sign(0); return; }
+        if (stage < 2 && one && two) { stage = 2; nextSign = Time.time + 3.8f; horror.Sign(1); return; }
+        if (one && two && Right(oven3, targetTemp3)) SolvePuzzle();
+    }
+
     public void CheckPuzzle()
     {
-        if (isSolved) return;
+        if (isSolved || horror != null) return;
 
         if (oven1.GetCurrentTemp() == targetTemp1 &&
             oven2.GetCurrentTemp() == targetTemp2 &&
@@ -69,6 +86,13 @@ public class OvenPuzzleManager : MonoBehaviour
         oven1.LockDial();
         oven2.LockDial();
         oven3.LockDial();
+
+        if (horror != null)
+        {
+            horror.StartCoroutine(horror.Play());
+            if (onPuzzleSolved != null) onPuzzleSolved.Invoke();
+            return;
+        }
 
         // Play burst effects
         if (ovenBurstSound != null) audioSource.PlayOneShot(ovenBurstSound);

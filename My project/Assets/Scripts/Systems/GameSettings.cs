@@ -6,7 +6,7 @@ using UnityEngine.Rendering.Universal;
 /// PLAYER SETTINGS (FR_47): master volume, brightness, effect intensity and mouse sensitivity.
 /// Stored in PlayerPrefs so they survive restarts and are shared by the main menu and the game.
 ///  - Volume      -> AudioListener.volume
-///  - Brightness  -> a runtime URP Global Volume that only overrides "Post Exposure" (scene colour grading is untouched)
+///  - Brightness  -> a runtime URP Global Volume that only overrides "Post Exposure": the scene's own exposure PLUS the player's wish
 ///  - Effects     -> head-bob amount (PlayerController) - 0 = off for players who get motion sick
 ///  - Sensitivity -> mouse look multiplier (PlayerController)
 /// Applied automatically on every scene load by GameUI - no scene setup needed.
@@ -63,10 +63,27 @@ public static class GameSettings
         PlayerPrefs.Save();
     }
 
+    /// <summary>The exposure the scene itself asks for (its film look). A volume above it replaces the value, so everybody who writes the exposure has to add this one.</summary>
+    public static float SceneExposure { get; private set; }
+
+    private static void ReadSceneExposure()
+    {
+        SceneExposure = 0f;
+        float best = float.MinValue;
+        foreach (Volume v in Object.FindObjectsByType<Volume>(FindObjectsSortMode.None))
+        {
+            if (!v.isGlobal || !v.isActiveAndEnabled || v.priority >= 1000f || v.priority < best || v.sharedProfile == null) continue;      // (1000 and more: the runtime volumes)
+            if (!v.sharedProfile.TryGet(out ColorAdjustments c) || !c.active || !c.postExposure.overrideState) continue;
+            best = v.priority;
+            SceneExposure = c.postExposure.value;
+        }
+    }
+
     /// <summary>Applies volume and brightness to the current scene.</summary>
     public static void Apply()
     {
         EnsureLoaded();
+        ReadSceneExposure();
         AudioListener.volume = MasterVolume;
         ApplyBrightness();
     }
@@ -92,7 +109,7 @@ public static class GameSettings
             if (colorAdjustments != null)
             {
                 colorAdjustments.active = true;
-                colorAdjustments.postExposure.Override(Brightness);
+                colorAdjustments.postExposure.Override(SceneExposure + Brightness);
             }
 
             // Post exposure only shows up when the camera renders post-processing

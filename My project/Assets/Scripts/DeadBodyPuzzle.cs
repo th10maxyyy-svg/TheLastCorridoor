@@ -58,9 +58,9 @@ public class DeadBodyPuzzle : MonoBehaviour, IInteractable
 
     public string GetInteractPrompt()
     {
-        if (isCutOpen) return "Already cut open.";
-        if (isCutting) return "Cutting...";
-        return "Press E to cut open the stomach (Needs Scalpel)";
+        if (isCutOpen) return "";
+        if (isCutting) return "";
+        return GameProgress.InHand("Scalpel") ? "Press E to cut the body open" : "Something is inside... I need a Scalpel";
     }
 
     public void Interact(PlayerStats player)
@@ -321,11 +321,15 @@ public class DeadBodyPuzzle : MonoBehaviour, IInteractable
         Vector3 camP2 = ct.position; Quaternion camR2 = ct.rotation;
         Vector3 modelW2 = model != null ? model.position : Vector3.zero;
         float w0 = ik != null ? ik.weight : 0f;
+        // BUG FIX: he bent over the body from INSIDE the stretcher; when the control came back he was thrown on top of it.
+        // While he straightens up he takes a step back to where his whole body has room.
+        Vector3 standAt = pt.position, stepBack = PlayerController.RoomBehind(cc, standAt, side, p0);
         if (blade != null) Destroy(blade.gameObject);
         for (float t = 0f; t < 1f;)
         {
             t += Time.deltaTime / 0.6f;
             float e = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t));
+            pt.position = Vector3.Lerp(standAt, stepBack, e);
             if (model != null) model.position = Vector3.Lerp(modelW2, model.parent != null ? model.parent.TransformPoint(modelLocal0) : modelW2, e);
             Vector3 camTarget = ct.parent != null ? ct.parent.TransformPoint(camLocalPos0) : camP2;
             Quaternion camTargetR = ct.parent != null ? ct.parent.rotation * camLocalRot0 : camR2;

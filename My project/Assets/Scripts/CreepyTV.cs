@@ -13,7 +13,7 @@ public class CreepyTV : MonoBehaviour, IInteractable
     {
         if (!isTVOn)
         {
-            return interactionPrompt;
+            return "Press E to turn the television on";
         }
         return string.Empty; // No prompt once it's already on
     }

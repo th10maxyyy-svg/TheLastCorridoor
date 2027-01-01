@@ -31,10 +31,10 @@ Material:
     - _Glossiness: 0.30996522
     - _GlossyReflections: 1
     - _Parallax: 0.02
-    - _Smoothness: 0.30996522
+    - _Smoothness: 0.6
     m_Colors:
-    - _BaseColor: {r: 1, g: 0, b: 0, a: 1}
-    - _Color: {r: 1, g: 0, b: 0, a: 1}
+    - _BaseColor: {r: 0.5, g: 0.07, b: 0.05, a: 1}
+    - _Color: {r: 0.5, g: 0.06999998, b: 0.049999982, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

@@ -77,11 +77,8 @@ public class GameManager : MonoBehaviour
         isGameOver = true;
         Debug.Log("Game Over triggered!");
 
-        // Play the game over sound
-        if (gameManagerAudio != null && gameOverSound != null)
-        {
-            gameManagerAudio.PlayOneShot(gameOverSound);
-        }
+        // The game over sound comes after the death scene
+        StartCoroutine(GameOverSoundAfterScene());
 
         if (SaveManager.instance != null)
         {
@@ -128,23 +125,35 @@ public class GameManager : MonoBehaviour
         StartCoroutine(GameOverSequence());
     }
 
+    private System.Collections.IEnumerator GameOverSoundAfterScene()
+    {
+        yield return DeathScenes.WaitUntilDone();
+        if (gameManagerAudio != null && gameOverSound != null) gameManagerAudio.PlayOneShot(gameOverSound);
+    }
+
     private System.Collections.IEnumerator GameOverSequence()
     {
-        // Wait for player to fall down and enemy to vanish
-        yield return new WaitForSeconds(2.5f); 
+        // Wait for the death scene and the enemy to vanish
+        yield return DeathScenes.WaitUntilDone();
+        yield return new WaitForSeconds(0.8f);
 
         // ENDING SUMMARY (FR_56): show which ending this was and the run statistics, then the normal game over panel
         if (failureSummary != null)
         {
+            // ENDING "CONSUMED": the last blow, darkness, the real-time 3D cinematic in the level, then the statistics, then the main menu
+            PlayerFeel.ResetAll();   // open the eyes again
+            yield return ConsumedEndingCinematic.Play();
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
             GameUI.ShowEndingSummary(failureSummary);
             failureSummary = null;
             while (GameUI.IsSummaryOpen) yield return null;
-
-            // ENDING "CONSUMED": after CONTINUE the real-time 3D cinematic plays in the level, then the main menu
-            yield return ConsumedEndingCinematic.Play();
+            IntroState.skipIntro = false;
+            Time.timeScale = 1f;
+            SceneLoader.Load("main menue");
             yield break;
         }
-        
+
         if (gameOverPanel != null)
         {
             gameOverPanel.SetActive(true);
@@ -163,7 +172,7 @@ public class GameManager : MonoBehaviour
                     yield return null;
                 }
             }
-            
+
             // Final guarantee for cursor
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
@@ -172,7 +181,8 @@ public class GameManager : MonoBehaviour
 
     private System.Collections.IEnumerator FallbackRespawn()
     {
-        yield return new WaitForSeconds(3f);
+        yield return DeathScenes.WaitUntilDone();
+        yield return new WaitForSeconds(1.5f);
         IntroState.skipIntro = true;
         Time.timeScale = 1f;
         SceneLoader.Load(SceneManager.GetActiveScene().buildIndex);

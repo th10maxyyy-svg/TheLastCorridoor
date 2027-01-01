@@ -16,7 +16,7 @@ using UnityEngine.SceneManagement;
 ///   Resolution: Native or any resolution the screen supports
 /// Each level changes: render scale, shadow distance / resolution / cascades / soft shadows, extra-light shadows,
 /// how many lamps may cast shadows (LightShadowBudget), HDR, texture quality and LOD distance.
-/// Ultra = the project's own render settings, unchanged.
+/// Ultra = the project's own render settings with the finest edges.
 /// Works by cloning the project's URP asset at runtime, so nothing in the project is ever modified.
 /// Applied automatically at startup; the options are in SETTINGS > GRAPHICS. Saved in PlayerPrefs.
 /// </summary>
@@ -42,6 +42,8 @@ public static class GraphicsQuality
     /// <summary>How many lamps may cast shadows at once / up to what distance (read by LightShadowBudget).</summary>
     public static int MaxShadowedLights { get; private set; } = 4;
     public static float ShadowLightDistance { get; private set; } = 25f;
+    /// <summary>Shadow of the player's torch (one shadow map - the cheapest and most important shadow in the game).</summary>
+    public static LightShadows TorchShadow { get; private set; } = LightShadows.Soft;
 
     private static bool loaded;
     private static UniversalRenderPipelineAsset original;   // the project's asset - never modified
@@ -51,7 +53,7 @@ public static class GraphicsQuality
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Init()
     {
-        loaded = false; original = null; lowExtraScale = 1f;
+        loaded = false; original = null; lowExtraScale = 1f; loweredThisRun = false;
         pipelineCache.Clear(); resolutionCache = null; pendingLevelAt = pendingScreenAt = pendingSaveAt = -1f;
         Load();
         Apply(true);
@@ -196,13 +198,54 @@ public static class GraphicsQuality
     public static bool StepDownAuto()
     {
         if (Chosen != Level.Auto) return false;
-        if (AutoTier > Level.Low) AutoTier = AutoTier - 1;
-        else if (lowExtraScale > 0.7f) lowExtraScale -= 0.15f;
+        // first a little less sharp (hardly to be seen), only then a whole level
+        if (lowExtraScale > 0.9f) lowExtraScale = 0.86f;
+        else if (AutoTier > Level.Low) { AutoTier = AutoTier - 1; lowExtraScale = 1f; }
+        else if (lowExtraScale > 0.75f) lowExtraScale = 0.72f;
         else return false;
-        ApplyLevel();
+        loweredThisRun = true;
+        ApplyLevel(false);       // the textures follow with the next loading screen
         Save();
         Debug.Log("[TLC] Graphics: the game was running slowly - quality lowered to " + Active + (lowExtraScale < 1f ? " (render scale " + lowExtraScale.ToString("0.00") + ")" : ""));
         return true;
+    }
+
+    private static bool loweredThisRun;
+
+    /// <summary>
+    /// Called while a level is loading: the card had a lot of time to spare for minutes, so an earlier "too slow" (another program was busy,
+    /// the laptop ran on its battery) is taken back by one step. Never above what the PC was made for, never twice up and down in one run.
+    /// </summary>
+    public static bool StepUpAuto()
+    {
+        if (Chosen != Level.Auto || loweredThisRun || (AutoTier >= DetectTier() && lowExtraScale >= 1f)) return false;
+        if (lowExtraScale < 1f) lowExtraScale = 1f;
+        else AutoTier = AutoTier + 1;
+        ApplyLevel();
+        Save();
+        Debug.Log("[TLC] Graphics: plenty of time to spare - quality raised to " + Active);
+        return true;
+    }
+
+    // ------------------------------------------------------------------ smooth edges
+    private static Camera[] cams = new Camera[8];
+    private static AntialiasingMode edges = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+
+    /// <summary>
+    /// Every edge in the level was a staircase: the camera had no anti-aliasing at all. MEASURED on a Quadro M520: SMAA costs less than 1 ms, FXAA nothing one can measure.
+    /// Only cameras with post-processing (not the small pictures of televisions and mirrors).
+    /// </summary>
+    public static void SmoothEdges()
+    {
+        if (cams.Length < Camera.allCamerasCount) cams = new Camera[Camera.allCamerasCount + 4];
+        int n = Camera.GetAllCameras(cams);
+        for (int i = 0; i < n; i++)
+        {
+            Camera c = cams[i];
+            if (c.targetTexture != null || !c.TryGetComponent(out UniversalAdditionalCameraData d) || !d.renderPostProcessing) continue;
+            if (d.antialiasing != edges) d.antialiasing = edges;
+            if (d.antialiasingQuality != AntialiasingQuality.High) d.antialiasingQuality = AntialiasingQuality.High;
+        }
     }
 
     public static int TargetFps => VSync ? Mathf.Max(30, Mathf.RoundToInt((float)Screen.currentResolution.refreshRateRatio.value)) : FpsOptions[FpsIndex];
@@ -223,21 +266,32 @@ public static class GraphicsQuality
         if (Application.targetFrameRate != fps) Application.targetFrameRate = fps;
     }
 
-    private static void ApplyLevel()
+    /// <summary>Half-size textures on Low. Every texture is loaded again (half a second): not in the middle of the game.</summary>
+    public static void ApplyTextures()
+    {
+        int mip = Active == Level.Low ? 1 : 0;
+        if (QualitySettings.globalTextureMipmapLimit != mip) QualitySettings.globalTextureMipmapLimit = mip;
+    }
+
+    private static void ApplyLevel(bool texturesToo = true)
     {
         Active = Chosen == Level.Auto ? AutoTier : Chosen;
         UpdateInfo();
 
         // general quality (only touched when it really changes: a new texture limit reloads every texture)
-        int mip = Active == Level.Low ? 1 : 0;                                                   // half-size textures on Low
-        if (QualitySettings.globalTextureMipmapLimit != mip) QualitySettings.globalTextureMipmapLimit = mip;
+        if (texturesToo) ApplyTextures();
         QualitySettings.lodBias = Active == Level.Low ? 0.7f : Active == Level.Medium ? 1f : Active == Level.High ? 1.5f : 2f;
         AnisotropicFiltering af = Active >= Level.High ? AnisotropicFiltering.Enable : AnisotropicFiltering.Disable;
         if (QualitySettings.anisotropicFiltering != af) QualitySettings.anisotropicFiltering = af;
 
         // lamps that may cast shadows (each point-light shadow = 6 shadow maps!)
-        MaxShadowedLights = Active == Level.Low ? 0 : Active == Level.Medium ? 2 : 3;   // 3 point lights = 18 shadow maps: fits the shadow atlas (4 overflowed it every frame)
-        ShadowLightDistance = Active == Level.Low ? 0f : Active == Level.Medium ? 14f : Active == Level.High ? 20f : 25f;
+        // MEASURED on a Quadro M520: 3 point lights with shadows (18 maps) cost 17-32 ms per frame, everything else together 10-15 ms.
+        // So only strong cards get them; the torch keeps its own single shadow map on every level.
+        MaxShadowedLights = Active <= Level.Medium ? 0 : Active == Level.High ? 1 : 3;
+        ShadowLightDistance = Active <= Level.Medium ? 0f : Active == Level.High ? 14f : 25f;
+        TorchShadow = Active == Level.Low ? LightShadows.Hard : LightShadows.Soft;
+        edges = Active == Level.Low ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+        SmoothEdges();
 
         ApplyPipeline();
     }
@@ -251,12 +305,6 @@ public static class GraphicsQuality
         }
         if (original == null) return;
 
-        if (Active == Level.Ultra && lowExtraScale >= 1f)
-        {
-            if (QualitySettings.renderPipeline != original) QualitySettings.renderPipeline = original;
-            return;
-        }
-
         // each level's renderer settings are made ONCE and reused (no new asset - and no hitch - on every change)
         string key = Active + "_" + lowExtraScale.ToString("0.00");
         if (pipelineCache.TryGetValue(key, out UniversalRenderPipelineAsset cached) && cached != null)
@@ -265,9 +313,21 @@ public static class GraphicsQuality
             return;
         }
 
-        UniversalRenderPipelineAsset a = Object.Instantiate(original);
-        a.name = original.name + " (" + Active + ")";
-        switch (Active)
+        UniversalRenderPipelineAsset a = Make(original, Active, lowExtraScale);
+        pipelineCache[key] = a;
+        QualitySettings.renderPipeline = a;
+    }
+
+    /// <summary>
+    /// The project's render settings changed for one level. Also used by "Tools/Last Corridor/Graphics: tell the build about the quality levels":
+    /// a build only contains the shaders of render settings it knows, and it cannot know copies that are made while the game runs.
+    /// After a change in here run that menu once.
+    /// </summary>
+    public static UniversalRenderPipelineAsset Make(UniversalRenderPipelineAsset source, Level level, float lowExtraScale)
+    {
+        UniversalRenderPipelineAsset a = Object.Instantiate(source);
+        a.name = source.name + " (" + level + ")";
+        switch (level)
         {
             case Level.Low:
                 a.renderScale = 0.75f * lowExtraScale;
@@ -276,36 +336,85 @@ public static class GraphicsQuality
                 a.supportsHDR = false;
                 a.msaaSampleCount = 1;
                 SetField(a, "m_MainLightShadowmapResolution", 512);
-                SetField(a, "m_AdditionalLightShadowsSupported", false);
+                SetField(a, "m_AdditionalLightShadowsSupported", true);       // only the torch uses it on Low
                 SetField(a, "m_AdditionalLightsShadowmapResolution", 512);
+                SetField(a, "m_AdditionalLightsShadowResolutionTierHigh", 512);       // the torch fills the whole shadow map, it cannot ask for more
                 SetField(a, "m_SoftShadowsSupported", false);
                 SetField(a, "m_AdditionalLightsPerObjectLimit", 2);
                 SetField(a, "m_UpscalingFilter", 1);      // linear upscale (cheap and smooth)
                 break;
             case Level.Medium:
-                a.renderScale = 0.9f * lowExtraScale;
+                a.renderScale = 0.87f * lowExtraScale;
                 a.shadowDistance = 18f;
                 a.shadowCascadeCount = 2;
                 a.msaaSampleCount = 1;
                 SetField(a, "m_MainLightShadowmapResolution", 1024);
                 SetField(a, "m_AdditionalLightsShadowmapResolution", 1024);
-                SetField(a, "m_SoftShadowsSupported", false);
+                SetField(a, "m_SoftShadowsSupported", true);          // only the torch casts shadows here: a soft edge costs next to nothing
+                SetField(a, "m_SoftShadowQuality", 1);               // the cheap kind
                 SetField(a, "m_AdditionalLightsPerObjectLimit", 4);
                 break;
             case Level.High:
                 a.renderScale = 1f * lowExtraScale;
+                a.msaaSampleCount = 2;
                 a.shadowDistance = 25f;
                 a.shadowCascadeCount = 2;
                 SetField(a, "m_MainLightShadowmapResolution", 2048);
                 SetField(a, "m_AdditionalLightsShadowmapResolution", 2048);
                 break;
-            default:   // Ultra with a lowered scale (only Auto can get here)
+            default:   // Ultra: the project's own settings, and the edges smoothed by the card as well
                 a.renderScale = lowExtraScale;
+                a.msaaSampleCount = 4;
                 break;
         }
 
-        pipelineCache[key] = a;
-        QualitySettings.renderPipeline = a;
+        // MEASURED on an Intel HD 620: the ambient occlusion (with its own pass over the whole level) costs 5 ms, the copies of the picture and of the depth 1 ms; no material of the game reads them
+        SetField(a, "m_RequireDepthTexture", false);
+        SetField(a, "m_RequireOpaqueTexture", false);
+        if (level == Level.Low || level == Level.Medium) CheapRenderer(a, level == Level.Low);
+        a.smallMeshScreenPercentage = level == Level.Low ? 1.1f : level == Level.Medium ? 0.6f : 0.25f;   // props that would be a few pixels big are not drawn
+        return a;
+    }
+
+    /// <summary>Gives this pipeline its own copy of the renderer: no ambient occlusion (Low) or a cheap one without the extra pass over all models (Medium).</summary>
+    private static void CheapRenderer(UniversalRenderPipelineAsset a, bool none)
+    {
+        FieldInfo f = typeof(UniversalRenderPipelineAsset).GetField("m_RendererDataList", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (f == null || !(f.GetValue(a) is ScriptableRendererData[] list)) return;
+        ScriptableRendererData[] copy = new ScriptableRendererData[list.Length];
+        for (int i = 0; i < list.Length; i++)
+        {
+            if (list[i] == null) continue;
+            ScriptableRendererData d = Object.Instantiate(list[i]);
+            d.name = list[i].name;
+            for (int k = 0; k < d.rendererFeatures.Count; k++)
+            {
+                ScriptableRendererFeature feature = d.rendererFeatures[k];
+                if (feature == null) continue;
+                feature = Object.Instantiate(feature); feature.name = d.rendererFeatures[k].name;
+                d.rendererFeatures[k] = feature;
+                if (feature.GetType().Name != "ScreenSpaceAmbientOcclusion") continue;
+                if (none) feature.SetActive(false);
+                else
+                {
+                    object s = feature.GetType().GetField("m_Settings", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(feature);
+                    if (s != null)
+                    {
+                        SetSetting(s, "AfterOpaque", 1); SetSetting(s, "Source", 0); SetSetting(s, "Downsample", 1);
+                        SetSetting(s, "Samples", 2); SetSetting(s, "BlurQuality", 1);      // 4 samples and the simple blur: a third of the cost, the dark corners stay
+                    }
+                }
+            }
+            copy[i] = d;
+        }
+        f.SetValue(a, copy);
+    }
+
+    private static void SetSetting(object s, string field, int value)
+    {
+        FieldInfo f = s.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        if (f == null) return;
+        f.SetValue(s, f.FieldType.IsEnum ? System.Enum.ToObject(f.FieldType, value) : System.Convert.ChangeType(value, f.FieldType));
     }
 
     private static readonly Dictionary<string, UniversalRenderPipelineAsset> pipelineCache = new Dictionary<string, UniversalRenderPipelineAsset>();
