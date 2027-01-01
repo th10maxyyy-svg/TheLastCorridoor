@@ -213,6 +213,13 @@ body.loaded #preloader {
 #webgl-canvas { z-index: 1; }
 #ember-canvas { z-index: 2; }
 
+/* Page text stays in front of the 3D statue; it used to cover the dossier and its picture */
+.hero ~ section,
+footer {
+    position: relative;
+    z-index: 3;
+}
+
 .cursor-glow {
     position: fixed;
     top: 0;
@@ -469,7 +476,7 @@ body.loaded #preloader {
     position: absolute;
     inset: 0;
     background: url('images/hero_background.jpg') center center / cover no-repeat;
-    filter: brightness(0.32) contrast(1.18) saturate(0.85);
+    filter: brightness(0.95) contrast(1.06) saturate(0.95);
     transform: scale(1.04);
     z-index: 0;
 }
@@ -1462,6 +1469,7 @@ kbd {
     .endings-grid,
     .media-grid,
     .controls-grid { grid-template-columns: 1fr; }
+    .hero-bg { background-position: 77% center; }
     .hero-stats-bar { position: relative; margin-top: 40px; gap: 20px; }
     .stat-divider { display: none; }
     .hud-bottom-left, .hud-bottom-right { display: none; }
